@@ -1,0 +1,20 @@
+# Local development only. Port 5433, because Lunair.Identity's database uses 5432.
+name: lunair-cfdi
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: lunair
+      POSTGRES_PASSWORD: lunair-local-only
+      POSTGRES_DB: lunair_cfdi
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lunair -d lunair_cfdi"]
+      interval: 2s
+      retries: 20
+
+volumes:
+  postgres-data:

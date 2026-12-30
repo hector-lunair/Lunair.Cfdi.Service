@@ -4,17 +4,23 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Lunair's service for interacting with the SAT (Mexico's tax authority). It handles the full lifecycle of a CFDI (electronic invoice): XML generation, signing (sellado), stamping (timbrado), cancellation and status checks. It is an HTTP API on .NET 11 that stores its data in PostgreSQL.
 
-**Status:** only `/health`, the architecture tests, the CFDI 4.0 XML classes and sealing (`InvoiceSealer`) exist. The rest of this file describes the design to follow.
+**Status:** only `/health`, the architecture tests, the CFDI 4.0 XML classes, sealing (`InvoiceSealer`) and storage exist. The rest of this file describes the design to follow.
 
 ## Commands
 
 ```sh
+docker compose up -d                                                      # local PostgreSQL, on port 5433
 dotnet build Lunair.Cfdi.Service.sln
 dotnet run --project src/Lunair.Cfdi.Service --launch-profile https       # https://localhost:7214/health
 
+# Docker must be running, because the integration tests start their own PostgreSQL container
 dotnet test --solution Lunair.Cfdi.Service.sln
 dotnet test --project tests/Lunair.Cfdi.Service.ArchitectureTests/Lunair.Cfdi.Service.ArchitectureTests.csproj --filter-class "Lunair.Cfdi.Service.ArchitectureTests.SliceBoundaryTests"
 dotnet test --project tests/Lunair.Cfdi.Service.ArchitectureTests/Lunair.Cfdi.Service.ArchitectureTests.csproj --filter-method "*Domain_does_not*"
+
+# Migrations: the app applies them on startup, but only in Development
+dotnet tool restore
+dotnet ef migrations add <Name> -p src/Lunair.Cfdi.Service -o Infrastructure/Persistence/Migrations
 
 schemas/generate.sh    # download the SAT's schemas and XSLT again and regenerate the CFDI classes
 ```
@@ -51,7 +57,8 @@ Use plain Minimal APIs, without Carter or MediatR. The first PAC is Solución Fa
 - **Stamping goes through a PAC**, a provider authorized by the SAT, which adds the `TimbreFiscalDigital` complement with the UUID. Store the stamped XML exactly as received: never deserialize and rewrite it.
 - **Don't fail over to another PAC after an ambiguous result.** The service uses several PACs, and one that timed out may still have stamped the CFDI, so sending it to another could issue the invoice twice. Fail over only when the first PAC certainly didn't stamp it. Otherwise, find out first. Record which PAC handled each CFDI.
 - **Cancellation may not be immediate.** It needs a reason code (`01` to `04`; `01` also needs the UUID of the replacement CFDI), and some cancellations wait for the recipient to accept. Treat it as a process with states, and confirm the result with a status check.
-- **CFDIs and CSDs are stored in PostgreSQL.** Encrypt the CSD private key and its password before saving them, with a key kept outside the database.
+- **An invoice is saved as submitted before the PAC is called.** `Invoice` enforces this rule and the one above: only a pending or rejected invoice can be submitted. Call `Reject` only when the PAC certainly didn't stamp it.
+- **CSDs are encrypted with Data Protection.** Always go through `DigitalSealStore`. Its keys are saved in the same database, so outside Development they must be encrypted with the Key Vault key in `DataProtection:KeyVaultKey`, or the service doesn't start. Losing that key, or changing the application name or purpose, makes the saved CSDs unreadable.
 - **`Infrastructure/TaxAuthority/Cfdi40/Comprobante.cs` is generated.** Don't edit it: change `schemas/generate.sh`, or extend its partial classes in another file.
   - Catalog fields (`c_*`) are plain strings, because the script removes the catalog values. Neither the classes nor `schemas/cfdi40` check that a code exists.
   - Set `Fecha` with `DateTimeKind.Unspecified` and no fractions of a second. Otherwise the XML gets an offset or decimals that the schema rejects.
