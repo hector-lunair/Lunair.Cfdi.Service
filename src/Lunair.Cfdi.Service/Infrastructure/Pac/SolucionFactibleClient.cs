@@ -16,6 +16,9 @@ public class SolucionFactibleClient(HttpClient http, IOptions<SolucionFactibleOp
 {
     private const int Success = 200;
 
+    // The documentation says that this code is no longer used, but the service still returns it.
+    private const int AlreadyStamped = 307;
+
     private static readonly XNamespace Soap = "http://schemas.xmlsoap.org/soap/envelope/";
     private static readonly XNamespace Service = "http://timbrado.ws.cfdi.solucionfactible.com";
 
@@ -84,7 +87,9 @@ public class SolucionFactibleClient(HttpClient http, IOptions<SolucionFactibleOp
             return new StampingResult.Unknown("The PAC's answer has no result for the invoice.");
         }
 
-        return invoiceStatus == Success ? ReadStamp(invoice, sealedXml) : Classify(invoiceStatus, invoice);
+        return invoiceStatus is Success or AlreadyStamped
+            ? ReadStamp(invoice, sealedXml)
+            : Classify(invoiceStatus, invoice);
     }
 
     private static StampingResult ReadStamp(XElement invoice, byte[] sealedXml)

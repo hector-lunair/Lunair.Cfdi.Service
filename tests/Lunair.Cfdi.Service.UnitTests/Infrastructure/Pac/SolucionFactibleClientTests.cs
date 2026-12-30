@@ -30,13 +30,15 @@ public class SolucionFactibleClientTests
         Assert.Equal(SealedXml, Convert.FromBase64String(call.Element(Service + "cfdi")!.Value));
     }
 
-    [Fact]
-    public async Task Returns_the_stamped_xml_as_received()
+    [Theory]
+    [InlineData(200)]
+    [InlineData(307)] // Already stamped: the answer has the original stamp.
+    public async Task Returns_the_stamped_xml_as_received(int invoiceStatus)
     {
         var uuid = Guid.NewGuid();
         var stampedXml = TestStamp.AddTo(SealedXml, uuid);
 
-        var result = await StampAsync(Answer(200, 200, stampedXml));
+        var result = await StampAsync(Answer(200, invoiceStatus, stampedXml));
 
         var stamped = Assert.IsType<StampingResult.Stamped>(result);
         Assert.Equal(uuid, stamped.Uuid);
@@ -51,6 +53,7 @@ public class SolucionFactibleClientTests
     [InlineData(601, null, typeof(StampingResult.Refused))]
     [InlineData(200, 630, typeof(StampingResult.Refused))]
     [InlineData(500, null, typeof(StampingResult.Unknown))]
+    [InlineData(200, 307, typeof(StampingResult.Unknown))]
     [InlineData(200, 503, typeof(StampingResult.Unknown))]
     [InlineData(200, 9999, typeof(StampingResult.Unknown))]
     [InlineData(200, null, typeof(StampingResult.Unknown))]

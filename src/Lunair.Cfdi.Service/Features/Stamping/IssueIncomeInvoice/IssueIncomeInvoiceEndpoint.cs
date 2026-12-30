@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using Lunair.Cfdi.Service.Domain.Invoices;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Lunair.Cfdi.Service.Features.Stamping.IssueIncomeInvoice;
@@ -38,7 +39,7 @@ public static class IssueIncomeInvoiceEndpoint
                 "Repeat the request later with the same Idempotency-Key."),
         };
 
-    private static IResult Problem(int statusCode, string title, string? detail = null) =>
+    private static ProblemHttpResult Problem(int statusCode, string title, string? detail = null) =>
         TypedResults.Problem(statusCode: statusCode, title: title, detail: detail);
 }
 
