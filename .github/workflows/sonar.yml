@@ -22,9 +22,7 @@ jobs:
       github.event_name == 'push' ||
       (github.event.pull_request.head.repo.full_name == github.repository &&
       github.actor != 'dependabot[bot]')
-    # Runs on our own Mac, because the account has no GitHub-hosted minutes left. It needs Docker for the tests.
-    # Pull requests run their code on it, so keep the condition above, which leaves out forks.
-    runs-on: [self-hosted, macOS, lunair-cfdi]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
       DOTNET_NOLOGO: true
@@ -37,9 +35,6 @@ jobs:
           persist-credentials: false
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        env:
-          # Keeps this SDK apart from the one installed on the Mac.
-          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
         with:
           dotnet-version: 11.0.x
 
