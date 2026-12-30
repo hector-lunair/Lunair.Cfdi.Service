@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Lunair's service for interacting with the SAT (Mexico's tax authority). It handles the full lifecycle of a CFDI (electronic invoice): XML generation, signing (sellado), stamping (timbrado), cancellation and status checks. It is an HTTP API on .NET 11 that stores its data in PostgreSQL.
 
-**Status:** only `/health`, the architecture tests and the CFDI 4.0 XML classes exist. The rest of this file describes the design to follow.
+**Status:** only `/health`, the architecture tests, the CFDI 4.0 XML classes and sealing (`InvoiceSealer`) exist. The rest of this file describes the design to follow.
 
 ## Commands
 
@@ -16,7 +16,7 @@ dotnet test --solution Lunair.Cfdi.Service.sln
 dotnet test --project tests/Lunair.Cfdi.Service.ArchitectureTests/Lunair.Cfdi.Service.ArchitectureTests.csproj --filter-class "Lunair.Cfdi.Service.ArchitectureTests.SliceBoundaryTests"
 dotnet test --project tests/Lunair.Cfdi.Service.ArchitectureTests/Lunair.Cfdi.Service.ArchitectureTests.csproj --filter-method "*Domain_does_not*"
 
-schemas/generate.sh    # download the SAT's schemas again and regenerate the CFDI classes
+schemas/generate.sh    # download the SAT's schemas and XSLT again and regenerate the CFDI classes
 ```
 
 Tests use xUnit v3 on Microsoft.Testing.Platform (set in `global.json`), so `--filter` doesn't work and the project or solution needs its flag.
@@ -35,15 +35,15 @@ Vertical Slice Architecture in a single project, `src/Lunair.Cfdi.Service`:
   - A complex slice (over about 200 lines) gets a folder: `IssueIncomeInvoice/` with `IssueIncomeInvoiceEndpoint`, `Command`, `Validator`, `Handler` and helpers only it uses, such as `InvoiceXmlMapper`.
   - A simple one, such as a read query, is a single file directly in the feature folder: `GetInvoiceByUuid.cs`.
 - `Domain/`: entities, value objects and enums shared by slices (`Invoices/`, `Certificates/`).
-- `Infrastructure/`: `Pac/` (PAC clients behind `IPacClient`), `TaxAuthority/` (cadena original, sealing, XSD validation) and `Persistence/` (EF Core `CfdiDbContext` and migrations).
-- `Shared/`: pipeline behaviors (validation, idempotency, logging) and exceptions.
+- `Infrastructure/`: `Pac/` (PAC clients behind `IPacClient`), `TaxAuthority/` (cadena original, sealing, XSD validation; it reads the SAT's files embedded from `schemas/cfdi40`, never from the network) and `Persistence/` (EF Core `CfdiDbContext` and migrations).
+- `Shared/`: pipeline endpoint filters (validation, idempotency, logging) and exceptions.
 
 `SliceBoundaryTests` enforces the boundaries by namespace, so namespaces must match folders:
 
 - Features don't depend on each other, and neither do slice folders within a feature. Move what they share to `Domain`, `Infrastructure` or `Shared`.
 - `Infrastructure` doesn't depend on `Features`, and `Domain` doesn't depend on any of the other three.
 
-Not decided yet, so ask the user: Carter or plain Minimal APIs, the library for the pipeline behaviors, and which PACs to support.
+Use plain Minimal APIs, without Carter or MediatR. The first PAC is Solución Factible, a SOAP service. Its test URL and credentials are in `sf.userprefs`, which Git ignores: never print them or copy them into a tracked file.
 
 ## CFDI rules that shape the design
 
