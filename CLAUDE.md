@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Lunair's service for interacting with the SAT (Mexico's tax authority). It handles the full lifecycle of a CFDI (electronic invoice): XML generation, signing (sellado), stamping (timbrado), cancellation and status checks. It is an HTTP API on .NET 11 that stores its data in PostgreSQL.
 
-**Status:** only `/health`, the architecture tests, the CFDI 4.0 XML classes, sealing (`InvoiceSealer`) and storage exist. The rest of this file describes the design to follow.
+**Status:** `POST /invoices/income` seals and stamps an income invoice. Cancellation, status checks, the other invoice types and an endpoint to upload CSDs don't exist yet: for them, this file describes the design to follow.
 
 ## Commands
 
@@ -22,8 +22,13 @@ dotnet test --project tests/Lunair.Cfdi.Service.ArchitectureTests/Lunair.Cfdi.Se
 dotnet tool restore
 dotnet ef migrations add <Name> -p src/Lunair.Cfdi.Service -o Infrastructure/Persistence/Migrations
 
+# Send a test invoice to the PAC's test environment with the credentials in sf.userprefs. Skipped without SF_LIVE.
+SF_LIVE=1 dotnet test --project tests/Lunair.Cfdi.Service.IntegrationTests/Lunair.Cfdi.Service.IntegrationTests.csproj --filter-class "*SolucionFactibleLiveTests"
+
 schemas/generate.sh    # download the SAT's schemas and XSLT again and regenerate the CFDI classes
 ```
+
+The app doesn't start without `SolucionFactible:Url` (without `?wsdl`), `:Username` and `:Password`. Locally, save them with `dotnet user-secrets`.
 
 Tests use xUnit v3 on Microsoft.Testing.Platform (set in `global.json`), so `--filter` doesn't work and the project or solution needs its flag.
 
@@ -38,18 +43,22 @@ Tests use xUnit v3 on Microsoft.Testing.Platform (set in `global.json`), so `--f
 Vertical Slice Architecture in a single project, `src/Lunair.Cfdi.Service`:
 
 - `Features/<Feature>/`: slices grouped by fiscal workflow (`Stamping`, `Cancellation`, `TaxCatalogs`). Each feature has a `<Feature>Module.cs` that registers its endpoints.
-  - A complex slice (over about 200 lines) gets a folder: `IssueIncomeInvoice/` with `IssueIncomeInvoiceEndpoint`, `Command`, `Validator`, `Handler` and helpers only it uses, such as `InvoiceXmlMapper`.
+  - A complex slice (over about 200 lines) gets a folder: `IssueIncomeInvoice/` with `IssueIncomeInvoiceEndpoint`, `Command`, `Result`, `Handler` and helpers only it uses, such as `InvoiceXmlMapper`.
   - A simple one, such as a read query, is a single file directly in the feature folder: `GetInvoiceByUuid.cs`.
 - `Domain/`: entities, value objects and enums shared by slices (`Invoices/`, `Certificates/`).
 - `Infrastructure/`: `Pac/` (PAC clients behind `IPacClient`), `TaxAuthority/` (cadena original, sealing, XSD validation; it reads the SAT's files embedded from `schemas/cfdi40`, never from the network) and `Persistence/` (EF Core `CfdiDbContext` and migrations).
-- `Shared/`: pipeline endpoint filters (validation, idempotency, logging) and exceptions.
+- `Shared/`: code that isn't about a layer or a slice, such as endpoint filters and JSON converters.
 
 `SliceBoundaryTests` enforces the boundaries by namespace, so namespaces must match folders:
 
 - Features don't depend on each other, and neither do slice folders within a feature. Move what they share to `Domain`, `Infrastructure` or `Shared`.
 - `Infrastructure` doesn't depend on `Features`, and `Domain` doesn't depend on any of the other three.
 
-Use plain Minimal APIs, without Carter or MediatR. The first PAC is Solución Factible, a SOAP service. Its test URL and credentials are in `sf.userprefs`, which Git ignores: never print them or copy them into a tracked file.
+Use plain Minimal APIs, without Carter or MediatR. Commands validate themselves with data annotations and `IValidatableObject`, which `AddValidation()` runs before the handler.
+
+Every endpoint needs an access token from `Lunair.Identity` for the audience `lunair-cfdi-api`, and each feature checks its own scope, such as `cfdi.issue`. A token with the scope can issue for any company whose CSD is saved.
+
+The first PAC is Solución Factible, a SOAP service. Its test URL and credentials are in `sf.userprefs`, which Git ignores: never print them or copy them into a tracked file.
 
 ## CFDI rules that shape the design
 
@@ -58,6 +67,8 @@ Use plain Minimal APIs, without Carter or MediatR. The first PAC is Solución Fa
 - **Don't fail over to another PAC after an ambiguous result.** The service uses several PACs, and one that timed out may still have stamped the CFDI, so sending it to another could issue the invoice twice. Fail over only when the first PAC certainly didn't stamp it. Otherwise, find out first. Record which PAC handled each CFDI.
 - **Cancellation may not be immediate.** It needs a reason code (`01` to `04`; `01` also needs the UUID of the replacement CFDI), and some cancellations wait for the recipient to accept. Treat it as a process with states, and confirm the result with a status check.
 - **An invoice is saved as submitted before the PAC is called.** `Invoice` enforces this rule and the one above: only a pending or rejected invoice can be submitted. Call `Reject` only when the PAC certainly didn't stamp it.
+- **An unanswered invoice is sent again to the same PAC, unchanged.** `IPacClient` requires that the same XML always gets the same stamp. Clients retry with the same `Idempotency-Key`. On a retry, `Refused` (such as a wrong password) doesn't prove that the first attempt failed, but `Rejected` does.
+- **Two invoices can't have the same XML**, because the PAC would return the same UUID for both. A unique index on `SealedXmlHash` stops the second one before it is sent.
 - **CSDs are encrypted with Data Protection.** Always go through `DigitalSealStore`. Its keys are saved in the same database, so outside Development they must be encrypted with the Key Vault key in `DataProtection:KeyVaultKey`, or the service doesn't start. Losing that key, or changing the application name or purpose, makes the saved CSDs unreadable.
 - **`Infrastructure/TaxAuthority/Cfdi40/Comprobante.cs` is generated.** Don't edit it: change `schemas/generate.sh`, or extend its partial classes in another file.
   - Catalog fields (`c_*`) are plain strings, because the script removes the catalog values. Neither the classes nor `schemas/cfdi40` check that a code exists.

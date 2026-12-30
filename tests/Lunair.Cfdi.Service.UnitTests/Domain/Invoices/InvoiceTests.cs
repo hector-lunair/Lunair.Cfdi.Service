@@ -13,6 +13,8 @@ public class InvoiceTests
         Currency = "MXN",
         CreatedAt = DateTimeOffset.UtcNow,
         SealedXml = [1],
+        IdempotencyKey = "key",
+        RequestHash = [1],
     };
 
     [Fact]

@@ -16,7 +16,7 @@ partial class CfdiDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261230025154_InitialCreate";
+    public override string LastMigrationId => "20261230173527_AddIdempotency";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -45,6 +45,11 @@ partial class CfdiDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(40)
                     .HasColumnType("character varying(40)");
 
+                b.Property<string>("IdempotencyKey")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)");
+
                 b.Property<string>("IssuerRfc")
                     .IsRequired()
                     .HasMaxLength(13)
@@ -61,7 +66,15 @@ partial class CfdiDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("RejectionReason")
                     .HasColumnType("text");
 
+                b.Property<byte[]>("RequestHash")
+                    .IsRequired()
+                    .HasColumnType("bytea");
+
                 b.Property<byte[]>("SealedXml")
+                    .IsRequired()
+                    .HasColumnType("bytea");
+
+                b.Property<byte[]>("SealedXmlHash")
                     .IsRequired()
                     .HasColumnType("bytea");
 
@@ -97,10 +110,16 @@ partial class CfdiDbContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id");
 
+                b.HasIndex("SealedXmlHash")
+                    .IsUnique();
+
                 b.HasIndex("Uuid")
                     .IsUnique();
 
                 b.HasIndex("IssuerRfc", "CreatedAt");
+
+                b.HasIndex("IssuerRfc", "IdempotencyKey")
+                    .IsUnique();
 
                 b.ToTable("Invoices");
             });
