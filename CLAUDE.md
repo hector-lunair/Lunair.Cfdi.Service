@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Lunair's service for interacting with the SAT (Mexico's tax authority). It handles the full lifecycle of a CFDI (electronic invoice): XML generation, signing (sellado), stamping (timbrado), cancellation and status checks. It is an HTTP API on .NET 11 that stores its data in PostgreSQL.
 
-**Status:** `POST /invoices/income` seals and stamps an income invoice. Cancellation, status checks, the other invoice types and an endpoint to upload CSDs don't exist yet: for them, this file describes the design to follow.
+**Status:** `POST /digital-seals` saves an issuer's CSD and `POST /invoices/income` seals and stamps an income invoice. Cancellation, status checks and the other invoice types don't exist yet: for them, this file describes the design to follow.
 
 ## Commands
 
@@ -42,7 +42,7 @@ Tests use xUnit v3 on Microsoft.Testing.Platform (set in `global.json`), so `--f
 
 Vertical Slice Architecture in a single project, `src/Lunair.Cfdi.Service`:
 
-- `Features/<Feature>/`: slices grouped by fiscal workflow (`Stamping`, `Cancellation`, `TaxCatalogs`). Each feature has a `<Feature>Module.cs` that registers its endpoints.
+- `Features/<Feature>/`: slices grouped by fiscal workflow (`Stamping`, `Cancellation`, `DigitalSeals`, `TaxCatalogs`). Each feature has a `<Feature>Module.cs` that registers its endpoints.
   - A complex slice (over about 200 lines) gets a folder: `IssueIncomeInvoice/` with `IssueIncomeInvoiceEndpoint`, `Command`, `Result`, `Handler` and helpers only it uses, such as `InvoiceXmlMapper`.
   - A simple one, such as a read query, is a single file directly in the feature folder: `GetInvoiceByUuid.cs`.
 - `Domain/`: entities, value objects and enums shared by slices (`Invoices/`, `Certificates/`).
@@ -56,7 +56,7 @@ Vertical Slice Architecture in a single project, `src/Lunair.Cfdi.Service`:
 
 Use plain Minimal APIs, without Carter or MediatR. Commands validate themselves with data annotations and `IValidatableObject`, which `AddValidation()` runs before the handler.
 
-Every endpoint needs an access token from `Lunair.Identity` for the audience `lunair-cfdi-api`, and each feature checks its own scope, such as `cfdi.issue`. A token with the scope can issue for any company whose CSD is saved.
+Every endpoint needs an access token from `Lunair.Identity` for the audience `lunair-cfdi-api`, and each feature checks its own scope (`AddScopePolicy`): `cfdi.issue` or `cfdi.digital-seals`. Scopes aren't limited to a company: a token can issue for any issuer whose CSD is saved.
 
 The first PAC is Solución Factible, a SOAP service. Its test URL and credentials are in `sf.userprefs`, which Git ignores: never print them or copy them into a tracked file.
 
@@ -69,7 +69,7 @@ The first PAC is Solución Factible, a SOAP service. Its test URL and credential
 - **An invoice is saved as submitted before the PAC is called.** `Invoice` enforces this rule and the one above: only a pending or rejected invoice can be submitted. Call `Reject` only when the PAC certainly didn't stamp it.
 - **An unanswered invoice is sent again to the same PAC, unchanged.** `IPacClient` requires that the same XML always gets the same stamp. Clients retry with the same `Idempotency-Key`. On a retry, `Refused` (such as a wrong password) doesn't prove that the first attempt failed, but `Rejected` does.
 - **Two invoices can't have the same XML**, because the PAC would return the same UUID for both. A unique index on `SealedXmlHash` stops the second one before it is sent.
-- **CSDs are encrypted with Data Protection.** Always go through `DigitalSealStore`. Its keys are saved in the same database, so outside Development they must be encrypted with the Key Vault key in `DataProtection:KeyVaultKey`, or the service doesn't start. Losing that key, or changing the application name or purpose, makes the saved CSDs unreadable.
+- **CSDs are encrypted with Data Protection.** Always go through `DigitalSealStore`, and never write a key or its password to disk or logs. Its keys are saved in the same database, so outside Development they must be encrypted with the Key Vault key in `DataProtection:KeyVaultKey`, or the service doesn't start. Losing that key, or changing the application name or purpose, makes the saved CSDs unreadable.
 - **`Infrastructure/TaxAuthority/Cfdi40/Comprobante.cs` is generated.** Don't edit it: change `schemas/generate.sh`, or extend its partial classes in another file.
   - Catalog fields (`c_*`) are plain strings, because the script removes the catalog values. Neither the classes nor `schemas/cfdi40` check that a code exists.
   - Set `Fecha` with `DateTimeKind.Unspecified` and no fractions of a second. Otherwise the XML gets an offset or decimals that the schema rejects.
