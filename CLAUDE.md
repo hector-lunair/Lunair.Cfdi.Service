@@ -36,6 +36,7 @@ Tests use xUnit v3 on Microsoft.Testing.Platform (set in `global.json`), so `--f
 
 - Start the name of every new branch with `feature/`.
 - SonarQube Cloud analyzes every pull request to `main` (`.github/workflows/sonar.yml`). After you open one or push to it, run `gh pr checks <PR> --watch`. If the quality gate fails, fix the issues in the code. Don't suppress a rule or mark an issue as accepted without asking the user.
+- The workflow runs on a self-hosted runner, installed on a Mac in `~/actions-runner-lunair-cfdi`. If a check stays queued, start it with `./run.sh` in that folder, with Docker running.
 - The project (`hector-lunair_Lunair.Cfdi.Service`) is private, so SonarQube's API needs a token to show the details.
 
 ## Architecture
