@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using Lunair.Cfdi.Service.Infrastructure.Pac;
 using Lunair.Cfdi.Service.Infrastructure.Persistence;
+using Lunair.Cfdi.Service.Infrastructure.TaxAuthority;
 using Lunair.Cfdi.Service.IntegrationTests;
 using Lunair.Cfdi.Service.UnitTests;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -28,6 +29,9 @@ public sealed class CfdiApp : WebApplicationFactory<Program>, IAsyncLifetime
 
     /// <summary>Replaces the real PAC, so that these tests never send anything out.</summary>
     public FakePacClient Pac { get; } = new();
+
+    /// <summary>Replaces the SAT's status service.</summary>
+    public FakeTaxStatusClient TaxAuthority { get; } = new();
 
     public async ValueTask InitializeAsync()
     {
@@ -79,6 +83,8 @@ public sealed class CfdiApp : WebApplicationFactory<Program>, IAsyncLifetime
         {
             services.RemoveAll<IPacClient>();
             services.AddSingleton<IPacClient>(Pac);
+            services.RemoveAll<ITaxStatusClient>();
+            services.AddSingleton<ITaxStatusClient>(TaxAuthority);
 
             // Checks tokens as usual, but with the tests' key instead of the one from Lunair.Identity.
             services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>

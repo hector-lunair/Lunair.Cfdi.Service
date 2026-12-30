@@ -17,7 +17,7 @@ public class SolucionFactibleLiveTests
     [Fact]
     public async Task Sending_the_same_invoice_twice_returns_the_same_stamp()
     {
-        Assert.SkipUnless(Environment.GetEnvironmentVariable("SF_LIVE") == "1", "Set SF_LIVE=1 to call the PAC.");
+        SkipUnlessLive();
         var token = TestContext.Current.CancellationToken;
         using var http = new HttpClient();
         var pac = new SolucionFactibleClient(http, Options.Create(ReadOptions()));
@@ -31,10 +31,36 @@ public class SolucionFactibleLiveTests
         Assert.Equal(((StampingResult.Stamped)first).Uuid, ((StampingResult.Stamped)second).Uuid);
     }
 
+    [Fact]
+    public async Task Cancels_a_stamped_invoice()
+    {
+        SkipUnlessLive();
+        var token = TestContext.Current.CancellationToken;
+        using var http = new HttpClient();
+        var pac = new SolucionFactibleClient(http, Options.Create(ReadOptions()));
+        var stamped = Assert.IsType<StampingResult.Stamped>(await pac.StampAsync(CreateSealedXml(), token));
+
+        // The second request must not fail: repeating it is how an unanswered one is checked.
+        var first = await pac.CancelAsync(CreateCancellation(stamped.Uuid), token);
+        Assert.True(first is CancellationResult.Received or CancellationResult.Cancelled, first.ToString());
+        var second = await pac.CancelAsync(CreateCancellation(stamped.Uuid), token);
+        Assert.True(second is CancellationResult.Received or CancellationResult.Cancelled, second.ToString());
+    }
+
+    private static void SkipUnlessLive() =>
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("SF_LIVE") == "1", "Set SF_LIVE=1 to call the PAC.");
+
+    private static byte[] CreateCancellation(Guid uuid)
+    {
+        using var signer = TestCertificate.OpenSigner();
+        return CancellationRequest.Create(uuid, "02", null, MexicoTime.FromUtc(DateTimeOffset.UtcNow), signer);
+    }
+
     private static byte[] CreateSealedXml()
     {
-        var command = IssueIncomeInvoiceTests.CreateSample()
-            .Deserialize<IssueIncomeInvoiceCommand>(JsonSerializerOptions.Web)!;
+        var body = IssueIncomeInvoiceTests.CreateSample();
+        body["folio"] = Guid.NewGuid().ToString();
+        var command = body.Deserialize<IssueIncomeInvoiceCommand>(JsonSerializerOptions.Web)!;
         using var signer = TestCertificate.OpenSigner();
         var xml = InvoiceSealer.Seal(InvoiceXmlMapper.Map(command, MexicoTime.FromUtc(DateTimeOffset.UtcNow)), signer);
         using var stream = new MemoryStream();

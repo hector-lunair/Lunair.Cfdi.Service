@@ -1,8 +1,10 @@
 using Azure.Identity;
+using Lunair.Cfdi.Service.Features.Cancellation;
 using Lunair.Cfdi.Service.Features.DigitalSeals;
 using Lunair.Cfdi.Service.Features.Stamping;
 using Lunair.Cfdi.Service.Infrastructure.Pac;
 using Lunair.Cfdi.Service.Infrastructure.Persistence;
+using Lunair.Cfdi.Service.Infrastructure.TaxAuthority;
 using Lunair.Cfdi.Service.Shared;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
@@ -35,8 +37,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
 });
 builder.Services.AddAuthorizationBuilder()
     .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
-    .AddScopePolicy(StampingModule.IssueScope)
-    .AddScopePolicy(DigitalSealsModule.UploadScope);
+    .AddScopePolicies();
 
 builder.Services.AddOptions<SolucionFactibleOptions>()
     .BindConfiguration(SolucionFactibleOptions.Section)
@@ -45,8 +46,15 @@ builder.Services.AddOptions<SolucionFactibleOptions>()
 // Don't add automatic retries: only the invoice's status tells whether it can be sent again.
 builder.Services.AddHttpClient<IPacClient, SolucionFactibleClient>(client => client.Timeout = TimeSpan.FromSeconds(60));
 
+builder.Services.AddHttpClient<ITaxStatusClient, TaxStatusClient>(client =>
+{
+    client.BaseAddress = new Uri(GetRequiredSetting("TaxAuthority:StatusUrl"));
+    client.Timeout = TimeSpan.FromSeconds(30);
+});
+
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddStamping();
+builder.Services.AddCancellation();
 builder.Services.AddValidation();
 builder.Services.AddProblemDetails();
 builder.Services.ConfigureHttpJsonOptions(options =>
@@ -72,6 +80,7 @@ app.UseAuthorization();
 
 app.MapHealthChecks("/health").AllowAnonymous();
 app.MapStamping();
+app.MapCancellation();
 app.MapDigitalSeals();
 
 await app.RunAsync();

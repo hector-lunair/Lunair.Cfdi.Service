@@ -59,6 +59,11 @@ public class Invoice
 
     public DateTimeOffset? StampedAt { get; private set; }
 
+    /// <summary>Null if nobody asked to cancel it.</summary>
+    public InvoiceCancellation? Cancellation { get; private set; }
+
+    public bool IsCancellationPending => Cancellation?.Status == CancellationStatus.Requested;
+
     /// <summary>Save this before calling the PAC, so an unanswered request is never sent to another one.</summary>
     public void Submit(string pac)
     {
@@ -87,6 +92,59 @@ public class Invoice
         EnsureSubmitted();
         Status = StampingStatus.Rejected;
         RejectionReason = reason;
+    }
+
+    /// <summary>Save this before sending the request, so that an unanswered one is checked later.</summary>
+    public void RequestCancellation(string reason, Guid? replacementUuid, DateTimeOffset requestedAt)
+    {
+        if (Status != StampingStatus.Stamped
+            || Cancellation?.Status is CancellationStatus.Requested or CancellationStatus.Cancelled)
+        {
+            throw new InvalidOperationException(
+                $"An invoice that is {Cancellation?.Status.ToString() ?? Status.ToString()} can't be cancelled.");
+        }
+
+        Cancellation = new InvoiceCancellation
+        {
+            Status = CancellationStatus.Requested,
+            Reason = reason,
+            ReplacementUuid = replacementUuid,
+            RequestedAt = requestedAt,
+        };
+    }
+
+    /// <summary>
+    /// Only when the SAT says that it is cancelled, not when it receives the request.
+    /// The issuer can also cancel it outside this service, so it doesn't need a request.
+    /// </summary>
+    public void ConfirmCancellation(DateTimeOffset confirmedAt)
+    {
+        if (Status != StampingStatus.Stamped)
+        {
+            throw new InvalidOperationException($"An invoice that is {Status} can't be cancelled.");
+        }
+
+        Cancellation ??= new InvoiceCancellation();
+        if (Cancellation.Status == CancellationStatus.Cancelled)
+        {
+            return;
+        }
+
+        Cancellation.Status = CancellationStatus.Cancelled;
+        Cancellation.ConfirmedAt = confirmedAt;
+        Cancellation.RejectionReason = null;
+    }
+
+    /// <summary>The invoice is still valid, and its cancellation can be requested again.</summary>
+    public void RejectCancellation(string reason)
+    {
+        if (!IsCancellationPending)
+        {
+            throw new InvalidOperationException("The invoice has no cancellation in progress.");
+        }
+
+        Cancellation!.Status = CancellationStatus.Rejected;
+        Cancellation.RejectionReason = reason;
     }
 
     private void EnsureSubmitted()

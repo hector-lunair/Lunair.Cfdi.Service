@@ -30,6 +30,13 @@ public class CfdiDbContext(DbContextOptions<CfdiDbContext> options) : DbContext(
             invoice.HasIndex(i => i.SealedXmlHash).IsUnique();
             invoice.HasIndex(i => new { i.IssuerRfc, i.CreatedAt });
 
+            invoice.Ignore(i => i.IsCancellationPending);
+            invoice.OwnsOne(i => i.Cancellation, cancellation =>
+            {
+                cancellation.Property(c => c.Status).HasConversion<string>().IsRequired();
+                cancellation.Property(c => c.Reason).HasMaxLength(2);
+            });
+
             // Two requests can't submit the same invoice at once: the second one fails to save.
             invoice.Property<uint>("Version").IsRowVersion();
         });
