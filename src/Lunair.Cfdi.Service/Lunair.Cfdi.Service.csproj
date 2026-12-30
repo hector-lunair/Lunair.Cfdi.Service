@@ -6,4 +6,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
 
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\schemas\cfdi40\**\*.xsd;..\..\schemas\cfdi40\**\*.xslt" LogicalName="cfdi40/%(Filename)%(Extension)" />
+  </ItemGroup>
+
 </Project>

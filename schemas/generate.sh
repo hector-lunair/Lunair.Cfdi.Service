@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Downloads the SAT's CFDI 4.0 schemas and generates the C# classes from them.
+# Downloads the SAT's CFDI 4.0 schemas and cadena original stylesheets, and generates the C# classes.
 # The copies in cfdi40/ differ from the originals in two ways:
 #   - catCFDI.xsd has no catalog values, so each catalog becomes a string instead of a huge enum
-#   - the imports in cfdv40.xsd point to the local files
+#   - the imports in cfdv40.xsd and the includes in cadenaoriginal_4_0.xslt point to the local files
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -22,6 +22,14 @@ mkdir -p "$schemas" "$output"
 sed -E 's#schemaLocation="http[^"]*/([^/"]+)"#schemaLocation="\1"#' "$tmp/cfdv40.xsd" > "$schemas/cfdv40.xsd"
 grep -v '<xs:enumeration' "$tmp/catCFDI.xsd" > "$schemas/catCFDI.xsd"
 cp "$tmp/tdCFDI.xsd" "$schemas/tdCFDI.xsd"
+
+curl -fsSL --proto "=https" "$sat/4/cadenaoriginal_4_0/cadenaoriginal_4_0.xslt" -o "$tmp/cadenaoriginal_4_0.xslt"
+mkdir "$tmp/xslt"
+sed -nE 's#.*include href="https?://([^"]+)".*#https://\1#p' "$tmp/cadenaoriginal_4_0.xslt" |
+  xargs curl -fsSL --proto "=https" --parallel --parallel-max 6 --fail-early --output-dir "$tmp/xslt" --remote-name-all
+sed -E 's#include href="http[^"]*/([^/"]+)"#include href="\1"#' "$tmp/cadenaoriginal_4_0.xslt" > "$tmp/xslt/cadenaoriginal_4_0.xslt"
+rm -rf "$schemas/xslt"
+mv "$tmp/xslt" "$schemas/xslt"
 
 dotnet tool restore > /dev/null
 dotnet xscgen \

@@ -488,3 +488,5 @@ $RECYCLE.BIN/
 
 # CSD private keys
 *.key
+# The SAT's public test certificates
+!tests/**/TestCertificates/*.key

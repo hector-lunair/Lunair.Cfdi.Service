@@ -23,7 +23,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Include="..\..\schemas\cfdi40\*.xsd" LinkBase="schemas" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="TestCertificates\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
