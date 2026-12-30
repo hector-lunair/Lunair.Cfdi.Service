@@ -14,9 +14,9 @@ namespace=Lunair.Cfdi.Service.Infrastructure.TaxAuthority.Cfdi40
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-curl -fsSL "$sat/4/cfdv40.xsd" -o "$tmp/cfdv40.xsd"
-curl -fsSL "$sat/catalogos/catCFDI.xsd" -o "$tmp/catCFDI.xsd"
-curl -fsSL "$sat/tipoDatos/tdCFDI/tdCFDI.xsd" -o "$tmp/tdCFDI.xsd"
+curl -fsSL --proto "=https" "$sat/4/cfdv40.xsd" -o "$tmp/cfdv40.xsd"
+curl -fsSL --proto "=https" "$sat/catalogos/catCFDI.xsd" -o "$tmp/catCFDI.xsd"
+curl -fsSL --proto "=https" "$sat/tipoDatos/tdCFDI/tdCFDI.xsd" -o "$tmp/tdCFDI.xsd"
 
 mkdir -p "$schemas" "$output"
 sed -E 's#schemaLocation="http[^"]*/([^/"]+)"#schemaLocation="\1"#' "$tmp/cfdv40.xsd" > "$schemas/cfdv40.xsd"
@@ -26,9 +26,7 @@ cp "$tmp/tdCFDI.xsd" "$schemas/tdCFDI.xsd"
 dotnet tool restore > /dev/null
 dotnet xscgen \
   --output "$tmp" \
-  --namespace "http://www.sat.gob.mx/cfd/4=$namespace" \
-  --namespace "http://www.sat.gob.mx/sitio_internet/cfd/catalogos=$namespace" \
-  --namespace "http://www.sat.gob.mx/sitio_internet/cfd/tipoDatos/tdCFDI=$namespace" \
+  --namespaceFile "$schemas/namespaces.txt" \
   --nullable --order --netCore --compactTypeNames \
   --complexTypesForCollections- --description- --debuggerStepThrough- --commandArgs- \
   "$schemas/cfdv40.xsd"
