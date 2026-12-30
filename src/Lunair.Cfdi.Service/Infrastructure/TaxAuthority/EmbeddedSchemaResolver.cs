@@ -1,4 +1,3 @@
-using System.Net;
 using System.Xml;
 
 namespace Lunair.Cfdi.Service.Infrastructure.TaxAuthority;
@@ -7,11 +6,6 @@ namespace Lunair.Cfdi.Service.Infrastructure.TaxAuthority;
 internal sealed class EmbeddedSchemaResolver : XmlResolver
 {
     private const string BaseUri = "embedded:///";
-
-    public override ICredentials Credentials
-    {
-        set { }
-    }
 
     public static XmlReader OpenReader(string fileName) =>
         XmlReader.Create(Open(fileName), settings: null, baseUri: BaseUri + fileName);
