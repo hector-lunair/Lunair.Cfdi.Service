@@ -7,6 +7,16 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Azure.Extensions.AspNetCore.DataProtection.Keys" Version="1.6.5" />
+    <PackageReference Include="Azure.Identity" Version="1.21.0" />
+    <PackageReference Include="Microsoft.AspNetCore.DataProtection.EntityFrameworkCore" Version="11.0.1" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="11.0.1" PrivateAssets="all" />
+    <!-- Npgsql references 11.0.0. Keep it equal to the other EF Core packages. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="11.0.1" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="11.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
     <EmbeddedResource Include="..\..\schemas\cfdi40\**\*.xsd;..\..\schemas\cfdi40\**\*.xslt" LogicalName="cfdi40/%(Filename)%(Extension)" />
   </ItemGroup>
 

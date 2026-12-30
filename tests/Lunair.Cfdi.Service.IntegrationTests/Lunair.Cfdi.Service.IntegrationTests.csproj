@@ -12,6 +12,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.1" />
     <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" Version="18.12.0" />
+    <PackageReference Include="Testcontainers.PostgreSql" Version="4.17.0" />
     <PackageReference Include="xunit.v3" Version="4.0.4" />
   </ItemGroup>
 
@@ -21,6 +22,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Lunair.Cfdi.Service\Lunair.Cfdi.Service.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Lunair.Cfdi.Service.UnitTests\TestCertificate.cs" Link="TestCertificate.cs" />
+    <None Include="..\Lunair.Cfdi.Service.UnitTests\TestCertificates\**" LinkBase="TestCertificates" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
