@@ -1,8 +1,12 @@
+using System.Security.Cryptography;
+
 namespace Lunair.Cfdi.Service.Domain.Invoices;
 
 /// <summary>A sealed CFDI and the progress of its stamping.</summary>
 public class Invoice
 {
+    public const int MaxIdempotencyKeyLength = 100;
+
     public Guid Id { get; init; } = Guid.CreateVersion7();
 
     public required InvoiceType Type { get; init; }
@@ -21,7 +25,24 @@ public class Invoice
 
     public required DateTimeOffset CreatedAt { get; init; }
 
-    public required byte[] SealedXml { get; init; }
+    public required byte[] SealedXml
+    {
+        get;
+        init
+        {
+            field = value;
+            SealedXmlHash = SHA256.HashData(value);
+        }
+    }
+
+    /// <summary>PACs stamp the same XML only once, so two invoices can't share it.</summary>
+    public byte[] SealedXmlHash { get; private set; } = [];
+
+    /// <summary>Chosen by the client. Repeating it for the same issuer continues this invoice instead of issuing another.</summary>
+    public required string IdempotencyKey { get; init; }
+
+    /// <summary>Identifies the request, to detect a key that is reused for a different invoice.</summary>
+    public required byte[] RequestHash { get; init; }
 
     public StampingStatus Status { get; private set; } = StampingStatus.Pending;
 

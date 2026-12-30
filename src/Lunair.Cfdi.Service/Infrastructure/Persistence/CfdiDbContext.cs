@@ -24,7 +24,10 @@ public class CfdiDbContext(DbContextOptions<CfdiDbContext> options) : DbContext(
             invoice.Property(i => i.Series).HasMaxLength(25);
             invoice.Property(i => i.Folio).HasMaxLength(40);
             invoice.Property(i => i.Currency).HasMaxLength(3);
+            invoice.Property(i => i.IdempotencyKey).HasMaxLength(Invoice.MaxIdempotencyKeyLength);
             invoice.HasIndex(i => i.Uuid).IsUnique();
+            invoice.HasIndex(i => new { i.IssuerRfc, i.IdempotencyKey }).IsUnique();
+            invoice.HasIndex(i => i.SealedXmlHash).IsUnique();
             invoice.HasIndex(i => new { i.IssuerRfc, i.CreatedAt });
 
             // Two requests can't submit the same invoice at once: the second one fails to save.

@@ -26,6 +26,7 @@
 
   <ItemGroup>
     <Compile Include="..\Lunair.Cfdi.Service.UnitTests\TestCertificate.cs" Link="TestCertificate.cs" />
+    <Compile Include="..\Lunair.Cfdi.Service.UnitTests\TestStamp.cs" Link="TestStamp.cs" />
     <None Include="..\Lunair.Cfdi.Service.UnitTests\TestCertificates\**" LinkBase="TestCertificates" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

@@ -1,5 +1,10 @@
 using Azure.Identity;
+using Lunair.Cfdi.Service.Features.Stamping;
+using Lunair.Cfdi.Service.Infrastructure.Pac;
 using Lunair.Cfdi.Service.Infrastructure.Persistence;
+using Lunair.Cfdi.Service.Shared;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 
@@ -20,6 +25,36 @@ if (!builder.Environment.IsDevelopment())
         new Uri(GetRequiredSetting("DataProtection:KeyVaultKey")), new DefaultAzureCredential());
 }
 
+// Access tokens come from Lunair.Identity.
+builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
+{
+    options.Authority = GetRequiredSetting("Authentication:Authority");
+    options.Audience = GetRequiredSetting("Authentication:Audience");
+    options.MapInboundClaims = false;
+});
+builder.Services.AddAuthorizationBuilder()
+    .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
+    // The token lists its scopes in one claim, separated by spaces.
+    .AddPolicy(StampingModule.IssueScope, policy => policy.RequireAssertion(context =>
+        context.User.FindFirst("scope")?.Value.Split(' ').Contains(StampingModule.IssueScope) is true));
+
+builder.Services.AddOptions<SolucionFactibleOptions>()
+    .BindConfiguration(SolucionFactibleOptions.Section)
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+// Don't add automatic retries: only the invoice's status tells whether it can be sent again.
+builder.Services.AddHttpClient<IPacClient, SolucionFactibleClient>(client => client.Timeout = TimeSpan.FromSeconds(60));
+
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddStamping();
+builder.Services.AddValidation();
+builder.Services.AddProblemDetails();
+builder.Services.ConfigureHttpJsonOptions(options =>
+{
+    options.SerializerOptions.RespectNullableAnnotations = true;
+    options.SerializerOptions.Converters.Add(new XmlTextConverter());
+});
+builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = false);
 builder.Services.AddHealthChecks();
 
 var app = builder.Build();
@@ -30,7 +65,13 @@ if (app.Environment.IsDevelopment())
     await scope.ServiceProvider.GetRequiredService<CfdiDbContext>().Database.MigrateAsync();
 }
 
-app.MapHealthChecks("/health");
+app.UseExceptionHandler();
+app.UseStatusCodePages();
+app.UseAuthentication();
+app.UseAuthorization();
+
+app.MapHealthChecks("/health").AllowAnonymous();
+app.MapStamping();
 
 await app.RunAsync();
 

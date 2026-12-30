@@ -59,7 +59,9 @@ public class InvoiceStorageTests(CfdiApp app)
             Total = 116.00m,
             Currency = "MXN",
             CreatedAt = DateTimeOffset.UtcNow,
-            SealedXml = [1],
+            SealedXml = Guid.NewGuid().ToByteArray(),
+            IdempotencyKey = Guid.NewGuid().ToString(),
+            RequestHash = [1],
         };
         database.Invoices.Add(invoice);
         await database.SaveChangesAsync(Token);
