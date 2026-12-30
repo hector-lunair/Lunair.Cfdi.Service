@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Lunair's service for interacting with the SAT (Mexico's tax authority). It handles the full lifecycle of a CFDI (electronic invoice): XML generation, signing (sellado), stamping (timbrado), cancellation and status checks. It is an HTTP API on .NET 11 that stores its data in PostgreSQL.
 
-**Status:** only the empty solution, `/health` and the architecture tests exist. The rest of this file describes the design to follow.
+**Status:** only `/health`, the architecture tests and the CFDI 4.0 XML classes exist. The rest of this file describes the design to follow.
 
 ## Commands
 
@@ -15,9 +15,17 @@ dotnet run --project src/Lunair.Cfdi.Service --launch-profile https       # http
 dotnet test --solution Lunair.Cfdi.Service.sln
 dotnet test --project tests/Lunair.Cfdi.Service.ArchitectureTests/Lunair.Cfdi.Service.ArchitectureTests.csproj --filter-class "Lunair.Cfdi.Service.ArchitectureTests.SliceBoundaryTests"
 dotnet test --project tests/Lunair.Cfdi.Service.ArchitectureTests/Lunair.Cfdi.Service.ArchitectureTests.csproj --filter-method "*Domain_does_not*"
+
+schemas/generate.sh    # download the SAT's schemas again and regenerate the CFDI classes
 ```
 
 Tests use xUnit v3 on Microsoft.Testing.Platform (set in `global.json`), so `--filter` doesn't work and the project or solution needs its flag.
+
+## Git and pull requests
+
+- Start the name of every new branch with `feature/`.
+- SonarQube Cloud analyzes every pull request to `main` (`.github/workflows/sonar.yml`). After you open one or push to it, run `gh pr checks <PR> --watch`. If the quality gate fails, fix the issues in the code. Don't suppress a rule or mark an issue as accepted without asking the user.
+- The project (`hector-lunair_Lunair.Cfdi.Service`) is private, so SonarQube's API needs a token to show the details.
 
 ## Architecture
 
@@ -44,6 +52,9 @@ Not decided yet, so ask the user: Carter or plain Minimal APIs, the library for 
 - **Don't fail over to another PAC after an ambiguous result.** The service uses several PACs, and one that timed out may still have stamped the CFDI, so sending it to another could issue the invoice twice. Fail over only when the first PAC certainly didn't stamp it. Otherwise, find out first. Record which PAC handled each CFDI.
 - **Cancellation may not be immediate.** It needs a reason code (`01` to `04`; `01` also needs the UUID of the replacement CFDI), and some cancellations wait for the recipient to accept. Treat it as a process with states, and confirm the result with a status check.
 - **CFDIs and CSDs are stored in PostgreSQL.** Encrypt the CSD private key and its password before saving them, with a key kept outside the database.
+- **`Infrastructure/TaxAuthority/Cfdi40/Comprobante.cs` is generated.** Don't edit it: change `schemas/generate.sh`, or extend its partial classes in another file.
+  - Catalog fields (`c_*`) are plain strings, because the script removes the catalog values. Neither the classes nor `schemas/cfdi40` check that a code exists.
+  - Set `Fecha` with `DateTimeKind.Unspecified` and no fractions of a second. Otherwise the XML gets an offset or decimals that the schema rejects.
 
 Take schemas, catalogs and the XSLT from the SAT's published files, and check its current documentation before relying on version-specific rules.
 

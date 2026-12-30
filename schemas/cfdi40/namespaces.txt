@@ -1,0 +1,4 @@
+# XML namespace = C# namespace, read by generate.sh
+http://www.sat.gob.mx/cfd/4 = Lunair.Cfdi.Service.Infrastructure.TaxAuthority.Cfdi40
+http://www.sat.gob.mx/sitio_internet/cfd/catalogos = Lunair.Cfdi.Service.Infrastructure.TaxAuthority.Cfdi40
+http://www.sat.gob.mx/sitio_internet/cfd/tipoDatos/tdCFDI = Lunair.Cfdi.Service.Infrastructure.TaxAuthority.Cfdi40
