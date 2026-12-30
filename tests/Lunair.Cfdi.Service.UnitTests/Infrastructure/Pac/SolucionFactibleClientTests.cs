@@ -88,6 +88,43 @@ public class SolucionFactibleClientTests
         Assert.IsType<StampingResult.Unknown>(await StampAsync(_ => throw new TaskCanceledException()));
     }
 
+    [Theory]
+    [InlineData(200, "201", typeof(CancellationResult.Received))]
+    [InlineData(200, "211", typeof(CancellationResult.Received))]
+    [InlineData(211, null, typeof(CancellationResult.Received))]
+    [InlineData(200, "202", typeof(CancellationResult.Cancelled))]
+    [InlineData(200, "204", typeof(CancellationResult.Rejected))]
+    [InlineData(200, "213", typeof(CancellationResult.Rejected))]
+    [InlineData(200, "205", typeof(CancellationResult.Refused))]
+    [InlineData(1802, null, typeof(CancellationResult.Refused))]
+    [InlineData(601, null, typeof(CancellationResult.Refused))]
+    [InlineData(500, null, typeof(CancellationResult.Unknown))]
+    [InlineData(200, null, typeof(CancellationResult.Unknown))]
+    public async Task Only_code_202_means_that_the_invoice_is_cancelled(int status, string? taxStatus, Type expected)
+    {
+        XNamespace data = Service.NamespaceName + "/xsd";
+        XElement? sent = null;
+        var result = await CancelAsync(async request =>
+        {
+            Assert.Equal("\"urn:enviarSolicitudCancelacion\"", request.Headers.GetValues("SOAPAction").Single());
+            sent = XElement.Parse(await request.Content!.ReadAsStringAsync());
+            return Wrap(new XElement(Service + "return",
+                new XElement(data + "resultados", new XElement(data + "status", 200), new XElement(data + "statusUUID", taxStatus)),
+                new XElement(data + "status", status)));
+        });
+
+        Assert.IsType(expected, result);
+        Assert.Equal(SealedXml, Convert.FromBase64String(sent!.Descendants(Service + "solicitudCancelacion").Single().Value));
+    }
+
+    [Fact]
+    public async Task Cancellation_without_an_answer_is_unknown_unless_nothing_was_sent()
+    {
+        Assert.IsType<CancellationResult.Unknown>(await CancelAsync(_ => throw new TaskCanceledException()));
+        Assert.IsType<CancellationResult.Refused>(
+            await CancelAsync(_ => throw new HttpRequestException(HttpRequestError.ConnectionError)));
+    }
+
     private static HttpResponseMessage Answer(int status, int? invoiceStatus = null, byte[]? stampedXml = null)
     {
         XNamespace data = Service.NamespaceName + "/xsd";
@@ -100,31 +137,32 @@ public class SolucionFactibleClientTests
                 new XElement(data + "status", invoiceStatus)));
         }
 
-        return new HttpResponseMessage
-        {
-            Content = new StringContent(
-                new XElement("Envelope", new XElement(Service + "timbrarResponse", result)).ToString(), Encoding.UTF8, "text/xml"),
-        };
+        return Wrap(result);
     }
+
+    private static HttpResponseMessage Wrap(XElement result) => new()
+    {
+        Content = new StringContent(
+            new XElement("Envelope", new XElement(Service + "Response", result)).ToString(), Encoding.UTF8, "text/xml"),
+    };
 
     private static Task<StampingResult> StampAsync(HttpResponseMessage answer) => StampAsync(_ => Task.FromResult(answer));
 
-    private static async Task<StampingResult> StampAsync(Func<HttpRequestMessage, Task<HttpResponseMessage>> answer)
+    private static Task<StampingResult> StampAsync(Func<HttpRequestMessage, Task<HttpResponseMessage>> answer) =>
+        UseAsync(answer, pac => pac.StampAsync(SealedXml, TestContext.Current.CancellationToken));
+
+    private static Task<CancellationResult> CancelAsync(Func<HttpRequestMessage, Task<HttpResponseMessage>> answer) =>
+        UseAsync(answer, pac => pac.CancelAsync(SealedXml, TestContext.Current.CancellationToken));
+
+    private static async Task<T> UseAsync<T>(
+        Func<HttpRequestMessage, Task<HttpResponseMessage>> answer, Func<SolucionFactibleClient, Task<T>> action)
     {
         using var http = new HttpClient(new StubHandler(answer));
-        var options = Options.Create(new SolucionFactibleOptions
+        return await action(new SolucionFactibleClient(http, Options.Create(new SolucionFactibleOptions
         {
             Url = "https://pac.invalid/",
             Username = "user",
             Password = "p<&>ss",
-        });
-
-        return await new SolucionFactibleClient(http, options).StampAsync(SealedXml, TestContext.Current.CancellationToken);
-    }
-
-    private sealed class StubHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> answer) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(
-            HttpRequestMessage request, CancellationToken cancellationToken) => answer(request);
+        })));
     }
 }

@@ -16,7 +16,7 @@ partial class CfdiDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261230173527_AddIdempotency";
+    public override string LastMigrationId => "20261230222804_AddCancellation";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -177,6 +177,44 @@ partial class CfdiDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 b.ToTable("DataProtectionKeys");
+            });
+
+        modelBuilder.Entity("Lunair.Cfdi.Service.Domain.Invoices.Invoice", b =>
+            {
+                b.OwnsOne("Lunair.Cfdi.Service.Domain.Invoices.InvoiceCancellation", "Cancellation", b1 =>
+                    {
+                        b1.Property<Guid>("InvoiceId")
+                            .HasColumnType("uuid");
+
+                        b1.Property<DateTimeOffset?>("ConfirmedAt")
+                            .HasColumnType("timestamp with time zone");
+
+                        b1.Property<string>("Reason")
+                            .HasMaxLength(2)
+                            .HasColumnType("character varying(2)");
+
+                        b1.Property<string>("RejectionReason")
+                            .HasColumnType("text");
+
+                        b1.Property<Guid?>("ReplacementUuid")
+                            .HasColumnType("uuid");
+
+                        b1.Property<DateTimeOffset?>("RequestedAt")
+                            .HasColumnType("timestamp with time zone");
+
+                        b1.Property<string>("Status")
+                            .IsRequired()
+                            .HasColumnType("text");
+
+                        b1.HasKey("InvoiceId");
+
+                        b1.ToTable("Invoices");
+
+                        b1.WithOwner()
+                            .HasForeignKey("InvoiceId");
+                    });
+
+                b.Navigation("Cancellation");
             });
 #pragma warning restore 612, 618
     }

@@ -22,6 +22,18 @@ public sealed class FakePacClient : IPacClient
         return Task.FromResult(Answers.TryDequeue(out var answer) ? answer : Stamp(sealedXml));
     }
 
+    /// <summary>The next answers to cancellations, in order. By default, they are cancelled.</summary>
+    public ConcurrentQueue<CancellationResult> CancellationAnswers { get; } = new();
+
+    public ConcurrentQueue<byte[]> CancellationRequests { get; } = new();
+
+    public Task<CancellationResult> CancelAsync(byte[] signedRequest, CancellationToken cancellationToken)
+    {
+        CancellationRequests.Enqueue(signedRequest);
+        return Task.FromResult(
+            CancellationAnswers.TryDequeue(out var answer) ? answer : new CancellationResult.Cancelled());
+    }
+
     private StampingResult.Stamped Stamp(byte[] sealedXml) =>
         _stamps.GetOrAdd(Convert.ToBase64String(sealedXml), _ =>
         {

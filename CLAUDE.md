@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Lunair's service for interacting with the SAT (Mexico's tax authority). It handles the full lifecycle of a CFDI (electronic invoice): XML generation, signing (sellado), stamping (timbrado), cancellation and status checks. It is an HTTP API on .NET 11 that stores its data in PostgreSQL.
 
-**Status:** `POST /digital-seals` saves an issuer's CSD and `POST /invoices/income` seals and stamps an income invoice. Cancellation, status checks and the other invoice types don't exist yet: for them, this file describes the design to follow.
+**Status:** `POST /digital-seals` saves an issuer's CSD `POST /invoices/income` seals and stamps an income invoice, `POST /invoices/{uuid}/cancellation` cancels it and `GET /invoices/{uuid}/tax-status` asks the SAT for its status. The other invoice types, related CFDIs and a background job that checks pending cancellations don't exist yet: for them, this file describes the design to follow.
 
 ## Commands
 
@@ -22,7 +22,7 @@ dotnet test --project tests/Lunair.Cfdi.Service.ArchitectureTests/Lunair.Cfdi.Se
 dotnet tool restore
 dotnet ef migrations add <Name> -p src/Lunair.Cfdi.Service -o Infrastructure/Persistence/Migrations
 
-# Send a test invoice to the PAC's test environment with the credentials in sf.userprefs. Skipped without SF_LIVE.
+# Stamp and cancel test invoices in the PAC's test environment with the credentials in sf.userprefs. Skipped without SF_LIVE.
 SF_LIVE=1 dotnet test --project tests/Lunair.Cfdi.Service.IntegrationTests/Lunair.Cfdi.Service.IntegrationTests.csproj --filter-class "*SolucionFactibleLiveTests"
 
 schemas/generate.sh    # download the SAT's schemas and XSLT again and regenerate the CFDI classes
@@ -56,7 +56,7 @@ Vertical Slice Architecture in a single project, `src/Lunair.Cfdi.Service`:
 
 Use plain Minimal APIs, without Carter or MediatR. Commands validate themselves with data annotations and `IValidatableObject`, which `AddValidation()` runs before the handler.
 
-Every endpoint needs an access token from `Lunair.Identity` for the audience `lunair-cfdi-api`, and each feature checks its own scope (`AddScopePolicy`): `cfdi.issue` or `cfdi.digital-seals`. Scopes aren't limited to a company: a token can issue for any issuer whose CSD is saved.
+Every endpoint needs an access token from `Lunair.Identity` for the audience `lunair-cfdi-api`, and each endpoint checks one of the scopes in `Shared/Scopes.cs`. Scopes aren't limited to a company: a token can issue for any issuer whose CSD is saved.
 
 The first PAC is Solución Factible, a SOAP service. Its test URL and credentials are in `sf.userprefs`, which Git ignores: never print them or copy them into a tracked file.
 
@@ -65,7 +65,8 @@ The first PAC is Solución Factible, a SOAP service. Its test URL and credential
 - **Signing is local.** The seal is an RSA-SHA256 signature, made with the issuer's CSD (its certificate for sealing invoices), over the *cadena original*, which the SAT's XSLT produces from the XML. Changing any signed data afterwards invalidates the seal.
 - **Stamping goes through a PAC**, a provider authorized by the SAT, which adds the `TimbreFiscalDigital` complement with the UUID. Store the stamped XML exactly as received: never deserialize and rewrite it.
 - **Don't fail over to another PAC after an ambiguous result.** The service uses several PACs, and one that timed out may still have stamped the CFDI, so sending it to another could issue the invoice twice. Fail over only when the first PAC certainly didn't stamp it. Otherwise, find out first. Record which PAC handled each CFDI.
-- **Cancellation may not be immediate.** It needs a reason code (`01` to `04`; `01` also needs the UUID of the replacement CFDI), and some cancellations wait for the recipient to accept. Treat it as a process with states, and confirm the result with a status check.
+- **Cancellation may not be immediate.** It needs a reason code (`01` to `04`; `01` also needs the UUID of the replacement CFDI), and some cancellations wait for the recipient to accept. Treat it as a process with states: the SAT's code `201` only means that it received the request, and only `202` or the status check confirm the cancellation. Repeating a request is safe.
+- **Cancellation requests are signed here too** (`CancellationRequest`), with SHA-1 as in the PAC's example. Don't use the PAC's `cancelar`, because it needs the issuer's private key.
 - **An invoice is saved as submitted before the PAC is called.** `Invoice` enforces this rule and the one above: only a pending or rejected invoice can be submitted. Call `Reject` only when the PAC certainly didn't stamp it.
 - **An unanswered invoice is sent again to the same PAC, unchanged.** `IPacClient` requires that the same XML always gets the same stamp. Clients retry with the same `Idempotency-Key`. On a retry, `Refused` (such as a wrong password) doesn't prove that the first attempt failed, but `Rejected` does.
 - **Two invoices can't have the same XML**, because the PAC would return the same UUID for both. A unique index on `SealedXmlHash` stops the second one before it is sent.

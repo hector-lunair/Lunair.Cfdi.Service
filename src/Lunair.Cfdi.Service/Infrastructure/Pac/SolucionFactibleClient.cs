@@ -9,8 +9,9 @@ using Microsoft.Extensions.Options;
 namespace Lunair.Cfdi.Service.Infrastructure.Pac;
 
 /// <summary>
-/// Stamps with Solución Factible's SOAP service. Its codes are documented at
-/// https://solucionfactible.com/sfic/capitulos/timbrado/ws-timbrado-timbrar.jsp
+/// Stamps and cancels with Solución Factible's SOAP service. Its codes are documented at
+/// https://solucionfactible.com/sfic/capitulos/timbrado/ws-timbrado-timbrar.jsp and
+/// https://solucionfactible.com/sfic/capitulos/timbrado/ws-timbrado-cancelar.jsp
 /// </summary>
 public class SolucionFactibleClient(HttpClient http, IOptions<SolucionFactibleOptions> options) : IPacClient
 {
@@ -26,56 +27,18 @@ public class SolucionFactibleClient(HttpClient http, IOptions<SolucionFactibleOp
 
     public async Task<StampingResult> StampAsync(byte[] sealedXml, CancellationToken cancellationToken)
     {
-        try
+        var answer = await CallAsync(
+            "timbrar", cancellationToken,
+            new KeyValuePair<string, string>("cfdi", Convert.ToBase64String(sealedXml)),
+            new KeyValuePair<string, string>("zip", "false"));
+        if (answer.Content is not { } response || ReadStatus(response) is not { } requestStatus)
         {
-            using var request = CreateRequest(sealedXml);
-            using var response = await http.SendAsync(request, cancellationToken);
-            var content = await response.Content.ReadAsByteArrayAsync(cancellationToken);
-
-            return response.IsSuccessStatusCode
-                ? Read(content, sealedXml)
-                : new StampingResult.Unknown($"The PAC answered with HTTP status {(int)response.StatusCode}.");
-        }
-        catch (HttpRequestException exception) when (exception.HttpRequestError
-            is HttpRequestError.NameResolutionError
-            or HttpRequestError.ConnectionError
-            or HttpRequestError.SecureConnectionError)
-        {
-            // The connection was never made, so the PAC can't have received the invoice.
-            return new StampingResult.Refused("The PAC can't be reached.");
-        }
-        catch (Exception exception) when (exception is HttpRequestException or IOException or OperationCanceledException)
-        {
-            return new StampingResult.Unknown("The connection with the PAC ended before it answered.");
-        }
-    }
-
-    private HttpRequestMessage CreateRequest(byte[] sealedXml)
-    {
-        var envelope = new XElement(Soap + "Envelope",
-            new XElement(Soap + "Body",
-                new XElement(Service + "timbrar",
-                    new XElement(Service + "usuario", options.Value.Username),
-                    new XElement(Service + "password", options.Value.Password),
-                    new XElement(Service + "cfdi", Convert.ToBase64String(sealedXml)),
-                    new XElement(Service + "zip", false))));
-
-        var content = new ByteArrayContent(Encoding.UTF8.GetBytes(envelope.ToString(SaveOptions.DisableFormatting)));
-        content.Headers.ContentType = new MediaTypeHeaderValue("text/xml", "utf-8");
-
-        var request = new HttpRequestMessage(HttpMethod.Post, options.Value.Url) { Content = content };
-        request.Headers.Add("SOAPAction", "\"urn:timbrar\"");
-        return request;
-    }
-
-    // There is one status for the request and another for the invoice.
-    private static StampingResult Read(byte[] content, byte[] sealedXml)
-    {
-        if (FindResponse(content) is not { } response || ReadStatus(response) is not { } requestStatus)
-        {
-            return new StampingResult.Unknown("The PAC's answer can't be read.");
+            return answer.WasSent
+                ? new StampingResult.Unknown(answer.Problem)
+                : new StampingResult.Refused(answer.Problem);
         }
 
+        // There is one status for the request and another for the invoice.
         if (requestStatus != Success)
         {
             return Classify(requestStatus, response);
@@ -90,6 +53,64 @@ public class SolucionFactibleClient(HttpClient http, IOptions<SolucionFactibleOp
         return invoiceStatus is Success or AlreadyStamped
             ? ReadStamp(invoice, sealedXml)
             : Classify(invoiceStatus, invoice);
+    }
+
+    public async Task<CancellationResult> CancelAsync(byte[] signedRequest, CancellationToken cancellationToken)
+    {
+        var answer = await CallAsync(
+            "enviarSolicitudCancelacion", cancellationToken,
+            new KeyValuePair<string, string>("solicitudCancelacion", Convert.ToBase64String(signedRequest)));
+        if (answer.Content is not { } response || ReadStatus(response) is not { } requestStatus)
+        {
+            return answer.WasSent
+                ? new CancellationResult.Unknown(answer.Problem)
+                : new CancellationResult.Refused(answer.Problem);
+        }
+
+        // The SAT's status of the invoice, when there is one, is more specific than the PAC's.
+        var invoice = Child(response, "resultados");
+        var invoiceStatus = invoice is null ? null : ReadStatus(invoice, "statusUUID") ?? ReadStatus(invoice);
+
+        return invoiceStatus is { } status && status != Success
+            ? ClassifyCancellation(status, invoice!)
+            : ClassifyCancellation(requestStatus, response);
+    }
+
+    // Sends an operation of the service with the credentials.
+    private async Task<Answer> CallAsync(
+        string operation, CancellationToken cancellationToken, params KeyValuePair<string, string>[] parameters)
+    {
+        var envelope = new XElement(Soap + "Envelope",
+            new XElement(Soap + "Body",
+                new XElement(Service + operation,
+                    new XElement(Service + "usuario", options.Value.Username),
+                    new XElement(Service + "password", options.Value.Password),
+                    parameters.Select(parameter => new XElement(Service + parameter.Key, parameter.Value)))));
+
+        using var content = new ByteArrayContent(Encoding.UTF8.GetBytes(envelope.ToString(SaveOptions.DisableFormatting)));
+        content.Headers.ContentType = new MediaTypeHeaderValue("text/xml", "utf-8");
+        using var request = new HttpRequestMessage(HttpMethod.Post, options.Value.Url) { Content = content };
+        request.Headers.Add("SOAPAction", $"\"urn:{operation}\"");
+
+        try
+        {
+            using var response = await http.SendAsync(request, cancellationToken);
+            return response.IsSuccessStatusCode
+                ? new Answer(FindResponse(await response.Content.ReadAsByteArrayAsync(cancellationToken)), "The PAC's answer can't be read.")
+                : new Answer(null, $"The PAC answered with HTTP status {(int)response.StatusCode}.");
+        }
+        catch (HttpRequestException exception) when (exception.HttpRequestError
+            is HttpRequestError.NameResolutionError
+            or HttpRequestError.ConnectionError
+            or HttpRequestError.SecureConnectionError)
+        {
+            // The connection was never made, so the PAC can't have received anything.
+            return new Answer(null, "The PAC can't be reached.", WasSent: false);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or IOException or OperationCanceledException)
+        {
+            return new Answer(null, "The connection with the PAC ended before it answered.");
+        }
     }
 
     private static StampingResult ReadStamp(XElement invoice, byte[] sealedXml)
@@ -120,6 +141,22 @@ public class SolucionFactibleClient(HttpClient http, IOptions<SolucionFactibleOp
         };
     }
 
+    // 201 only means that the SAT received the request. The invoice is certainly cancelled only with 202.
+    private static CancellationResult ClassifyCancellation(int status, XElement source)
+    {
+        var reason = $"{status}: {Child(source, "mensaje")?.Value}";
+        return status switch
+        {
+            201 or 211 => new CancellationResult.Received(),
+            202 => new CancellationResult.Cancelled(),
+            203 or 204 or (>= 206 and <= 209) or 213 or 311 or 312 => new CancellationResult.Rejected(reason),
+            // 205: the SAT doesn't have the invoice yet, which can take a while after stamping.
+            205 or (>= 300 and <= 310) or (>= 601 and <= 605) or 611 or 620 or 621 or (>= 630 and <= 633) or 640
+                or (>= 1701 and <= 1713) or (>= 1801 and <= 1804) => new CancellationResult.Refused(reason),
+            _ => new CancellationResult.Unknown(reason),
+        };
+    }
+
     private static XElement? FindResponse(byte[] content)
     {
         try
@@ -133,11 +170,13 @@ public class SolucionFactibleClient(HttpClient http, IOptions<SolucionFactibleOp
         }
     }
 
-    private static int? ReadStatus(XElement parent) =>
-        int.TryParse(Child(parent, "status")?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var status)
+    private static int? ReadStatus(XElement parent, string name = "status") =>
+        int.TryParse(Child(parent, name)?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var status)
             ? status
             : null;
 
     private static XElement? Child(XElement parent, string name) =>
         parent.Elements().FirstOrDefault(element => element.Name.LocalName == name);
+
+    private sealed record Answer(XElement? Content, string Problem, bool WasSent = true);
 }
