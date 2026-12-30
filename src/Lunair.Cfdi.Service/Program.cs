@@ -1,4 +1,5 @@
 using Azure.Identity;
+using Lunair.Cfdi.Service.Features.DigitalSeals;
 using Lunair.Cfdi.Service.Features.Stamping;
 using Lunair.Cfdi.Service.Infrastructure.Pac;
 using Lunair.Cfdi.Service.Infrastructure.Persistence;
@@ -34,9 +35,8 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
 });
 builder.Services.AddAuthorizationBuilder()
     .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
-    // The token lists its scopes in one claim, separated by spaces.
-    .AddPolicy(StampingModule.IssueScope, policy => policy.RequireAssertion(context =>
-        context.User.FindFirst("scope")?.Value.Split(' ').Contains(StampingModule.IssueScope) is true));
+    .AddScopePolicy(StampingModule.IssueScope)
+    .AddScopePolicy(DigitalSealsModule.UploadScope);
 
 builder.Services.AddOptions<SolucionFactibleOptions>()
     .BindConfiguration(SolucionFactibleOptions.Section)
@@ -72,6 +72,7 @@ app.UseAuthorization();
 
 app.MapHealthChecks("/health").AllowAnonymous();
 app.MapStamping();
+app.MapDigitalSeals();
 
 await app.RunAsync();
 
