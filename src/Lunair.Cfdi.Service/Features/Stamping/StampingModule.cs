@@ -1,4 +1,4 @@
-using Lunair.Cfdi.Service.Features.Stamping.IssueIncomeInvoice;
+using Lunair.Cfdi.Service.Infrastructure.Pac;
 using Lunair.Cfdi.Service.Shared;
 
 namespace Lunair.Cfdi.Service.Features.Stamping;
@@ -6,11 +6,14 @@ namespace Lunair.Cfdi.Service.Features.Stamping;
 public static class StampingModule
 {
     public static IServiceCollection AddStamping(this IServiceCollection services) =>
-        services.AddScoped<IssueIncomeInvoiceHandler>();
+        services.AddScoped<InvoiceStamper>();
 
     public static void MapStamping(this IEndpointRouteBuilder app)
     {
-        app.MapGroup("/invoices").RequireAuthorization(Scopes.Issue).MapIssueIncomeInvoice();
+        var issuing = app.MapGroup("/invoices").RequireAuthorization(Scopes.Issue);
+        issuing.MapIssueIncomeInvoice();
+        issuing.MapIssueExpenseInvoice();
+
         app.MapGroup("/invoices").RequireAuthorization(Scopes.Read).MapGetInvoiceByUuid();
     }
 }

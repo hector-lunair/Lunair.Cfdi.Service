@@ -1,8 +1,9 @@
 using System.Globalization;
-using Lunair.Cfdi.Service.Features.Stamping.IssueIncomeInvoice;
+using Lunair.Cfdi.Service.Domain.Invoices;
+using Lunair.Cfdi.Service.Features.Stamping;
 using Lunair.Cfdi.Service.Infrastructure.TaxAuthority;
 
-namespace Lunair.Cfdi.Service.UnitTests.Features.Stamping;
+namespace Lunair.Cfdi.Service.UnitTests.Infrastructure.TaxAuthority;
 
 public class InvoiceXmlMapperTests
 {
@@ -101,7 +102,7 @@ public class InvoiceXmlMapperTests
         TaxObject = "02",
     };
 
-    private static IssueIncomeInvoiceCommand Command(params InvoiceItem[] items) => new()
+    private static IssueIncomeInvoice.Command Command(params InvoiceItem[] items) => new()
     {
         PlaceOfIssue = "42501",
         PaymentForm = "03",

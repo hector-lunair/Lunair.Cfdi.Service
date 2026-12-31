@@ -1,6 +1,7 @@
+using Lunair.Cfdi.Service.Domain.Invoices;
 using Lunair.Cfdi.Service.Infrastructure.TaxAuthority.Cfdi40;
 
-namespace Lunair.Cfdi.Service.Features.Stamping.IssueIncomeInvoice;
+namespace Lunair.Cfdi.Service.Infrastructure.TaxAuthority;
 
 /// <summary>Turns the request into the SAT's classes and calculates the amounts.</summary>
 public static class InvoiceXmlMapper
@@ -8,42 +9,42 @@ public static class InvoiceXmlMapper
     private const string Rate = "Tasa";
     private const string Exempt = "Exento";
 
-    public static Comprobante Map(IssueIncomeInvoiceCommand command, DateTime date)
+    public static Comprobante Map(InvoiceRequest request, DateTime date)
     {
         var invoice = new Comprobante
         {
-            Serie = command.Series,
-            Folio = command.Folio,
+            Serie = request.Series,
+            Folio = request.Folio,
             Fecha = date,
-            FormaPago = command.PaymentForm,
-            MetodoPago = command.PaymentMethod,
-            Moneda = command.Currency,
-            TipoCambio = command.ExchangeRate,
-            TipoDeComprobante = "I",
+            FormaPago = request.PaymentForm,
+            MetodoPago = request.PaymentMethod,
+            Moneda = request.Currency,
+            TipoCambio = request.ExchangeRate,
+            TipoDeComprobante = GetTypeCode(request.Type),
             Exportacion = "01",
-            LugarExpedicion = command.PlaceOfIssue,
+            LugarExpedicion = request.PlaceOfIssue,
             Emisor = new()
             {
-                Rfc = command.Issuer.Rfc,
-                Nombre = command.Issuer.Name,
-                RegimenFiscal = command.Issuer.TaxRegime,
+                Rfc = request.Issuer.Rfc,
+                Nombre = request.Issuer.Name,
+                RegimenFiscal = request.Issuer.TaxRegime,
             },
             Receptor = new()
             {
-                Rfc = command.Receiver.Rfc,
-                Nombre = command.Receiver.Name,
-                DomicilioFiscalReceptor = command.Receiver.PostalCode,
-                RegimenFiscalReceptor = command.Receiver.TaxRegime,
-                UsoCfdi = command.Receiver.CfdiUse,
+                Rfc = request.Receiver.Rfc,
+                Nombre = request.Receiver.Name,
+                DomicilioFiscalReceptor = request.Receiver.PostalCode,
+                RegimenFiscalReceptor = request.Receiver.TaxRegime,
+                UsoCfdi = request.Receiver.CfdiUse,
             },
         };
 
-        foreach (var related in command.RelatedInvoices)
+        foreach (var related in request.RelatedInvoices)
         {
             invoice.CfdiRelacionados.Add(MapRelated(related));
         }
 
-        foreach (var item in command.Items)
+        foreach (var item in request.Items)
         {
             invoice.Conceptos.Add(MapItem(item));
         }
@@ -52,8 +53,12 @@ public static class InvoiceXmlMapper
         return invoice;
     }
 
-    /// <summary>Rounds an amount and gives it exactly 2 decimals.</summary>
-    public static decimal Round(decimal amount) => decimal.Round(amount, 2, MidpointRounding.AwayFromZero) + 0.00m;
+    private static string GetTypeCode(InvoiceType type) => type switch
+    {
+        InvoiceType.Income => "I",
+        InvoiceType.Expense => "E",
+        _ => throw new ArgumentOutOfRangeException(nameof(type), type, "This type of invoice can't be issued yet."),
+    };
 
     private static ComprobanteCfdiRelacionados MapRelated(RelatedInvoices related)
     {
@@ -68,7 +73,7 @@ public static class InvoiceXmlMapper
 
     private static ComprobanteConceptosConcepto MapItem(InvoiceItem item)
     {
-        var amount = Round(item.Quantity * item.UnitPrice);
+        var amount = Money.Round(item.Quantity * item.UnitPrice);
         var taxBase = amount - (item.Discount ?? 0);
         var concept = new ComprobanteConceptosConcepto
         {
@@ -79,7 +84,7 @@ public static class InvoiceXmlMapper
             Descripcion = item.Description,
             ValorUnitario = item.UnitPrice,
             Importe = amount,
-            Descuento = item.Discount is { } discount ? Round(discount) : null,
+            Descuento = item.Discount is { } discount ? Money.Round(discount) : null,
             ObjetoImp = item.TaxObject,
         };
 
@@ -97,7 +102,7 @@ public static class InvoiceXmlMapper
                 Impuesto = tax.Tax,
                 TipoFactor = tax.Rate is null ? Exempt : Rate,
                 TasaOCuota = tax.Rate is { } rate ? FormatRate(rate) : null,
-                Importe = tax.Rate is { } transferredRate ? Round(taxBase * transferredRate) : null,
+                Importe = tax.Rate is { } transferredRate ? Money.Round(taxBase * transferredRate) : null,
             });
         }
 
@@ -109,7 +114,7 @@ public static class InvoiceXmlMapper
                 Impuesto = tax.Tax,
                 TipoFactor = Rate,
                 TasaOCuota = FormatRate(tax.Rate),
-                Importe = Round(taxBase * tax.Rate),
+                Importe = Money.Round(taxBase * tax.Rate),
             });
         }
 

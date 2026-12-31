@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Lunair's service for interacting with the SAT (Mexico's tax authority). It handles the full lifecycle of a CFDI (electronic invoice): XML generation, signing (sellado), stamping (timbrado), cancellation and status checks. It is an HTTP API on .NET 11 that stores its data in PostgreSQL.
 
-**Status:** `POST /digital-seals` saves an issuer's CSD, `POST /invoices/income` seals and stamps an income invoice, `POST /invoices/{uuid}/cancellation` cancels it and `GET /invoices/{uuid}/tax-status` asks the SAT for its status. The other invoice types and a background job that checks pending cancellations don't exist yet: for them, this file describes the design to follow.
+**Status:** `POST /digital-seals` saves an issuer's CSD, `POST /invoices/income` and `POST /invoices/expense` seal and stamp an invoice, `POST /invoices/{uuid}/cancellation` cancels one and `GET /invoices/{uuid}/tax-status` asks the SAT for its status. The other invoice types don't exist yet: for them, this file describes the design to follow. Nothing checks pending cancellations in the background, by decision: clients call `tax-status`. `README.md` documents the endpoints for clients, so update it when they change.
 
 ## Commands
 
@@ -43,8 +43,9 @@ Tests use xUnit v3 on Microsoft.Testing.Platform (set in `global.json`), so `--f
 Vertical Slice Architecture in a single project, `src/Lunair.Cfdi.Service`:
 
 - `Features/<Feature>/`: slices grouped by fiscal workflow (`Stamping`, `Cancellation`, `DigitalSeals`, `TaxCatalogs`). Each feature has a `<Feature>Module.cs` that registers its endpoints.
-  - A complex slice (over about 200 lines) gets a folder: `IssueIncomeInvoice/` with `IssueIncomeInvoiceEndpoint`, `Command`, `Result`, `Handler` and helpers only it uses, such as `InvoiceXmlMapper`.
+  - A complex slice (over about 200 lines) gets a folder: `CancelInvoice/` with `CancelInvoiceEndpoint`, `Command`, `Result`, `Handler` and helpers only it uses.
   - A simple one, such as a read query, is a single file directly in the feature folder: `GetInvoiceByUuid.cs`.
+  - Each type of invoice is a slice with only its own rules, in a `Command` that inherits from `InvoiceRequest` (`Domain/Invoices`). `InvoiceXmlMapper` builds the XML and `InvoiceStamper` (`Infrastructure/Pac`) seals, saves and stamps it, for all of them.
 - `Domain/`: entities, value objects and enums shared by slices (`Invoices/`, `Certificates/`).
 - `Infrastructure/`: `Pac/` (PAC clients behind `IPacClient`), `TaxAuthority/` (cadena original, sealing, XSD validation; it reads the SAT's files embedded from `schemas/cfdi40`, never from the network) and `Persistence/` (EF Core `CfdiDbContext` and migrations).
 - `Shared/`: code that isn't about a layer or a slice, such as endpoint filters and JSON converters.

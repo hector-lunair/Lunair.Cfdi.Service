@@ -8,6 +8,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Lunair.Cfdi.Service.IntegrationTests;
 
+// They share the fake PAC, so they can't run at the same time.
+[Collection("Issue invoices")]
 public sealed class IssueIncomeInvoiceTests : IDisposable
 {
     private readonly CfdiApp _app;
