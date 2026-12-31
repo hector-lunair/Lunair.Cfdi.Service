@@ -2,32 +2,32 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Xml.Linq;
 using Lunair.Cfdi.Service.Domain.Invoices;
-using Lunair.Cfdi.Service.Infrastructure.Pac;
 using Lunair.Cfdi.Service.Infrastructure.Persistence;
 using Lunair.Cfdi.Service.Infrastructure.TaxAuthority;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
-namespace Lunair.Cfdi.Service.Features.Stamping.IssueIncomeInvoice;
+namespace Lunair.Cfdi.Service.Infrastructure.Pac;
 
-public partial class IssueIncomeInvoiceHandler(
+/// <summary>Seals, saves and stamps invoices of any type.</summary>
+public partial class InvoiceStamper(
     CfdiDbContext database,
     DigitalSealStore seals,
     IEnumerable<IPacClient> pacs,
     TimeProvider clock,
-    ILogger<IssueIncomeInvoiceHandler> logger)
+    ILogger<InvoiceStamper> logger)
 {
     /// <summary>Issues the invoice or, if the key was already used, continues with the same one.</summary>
-    public async Task<IssueIncomeInvoiceResult> HandleAsync(
-        IssueIncomeInvoiceCommand command, string idempotencyKey, CancellationToken cancellationToken)
+    public async Task<IssueInvoiceResult> IssueAsync(
+        InvoiceRequest request, string idempotencyKey, CancellationToken cancellationToken)
     {
-        var requestHash = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(command));
+        var requestHash = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(request, request.GetType()));
         var invoice = await database.Invoices.SingleOrDefaultAsync(
-            i => i.IssuerRfc == command.Issuer.Rfc && i.IdempotencyKey == idempotencyKey, cancellationToken);
+            i => i.IssuerRfc == request.Issuer.Rfc && i.IdempotencyKey == idempotencyKey, cancellationToken);
 
         if (invoice is null)
         {
-            var (created, failure) = await CreateAsync(command, idempotencyKey, requestHash, cancellationToken);
+            var (created, failure) = await CreateAsync(request, idempotencyKey, requestHash, cancellationToken);
             if (created is null)
             {
                 return failure!;
@@ -36,44 +36,44 @@ public partial class IssueIncomeInvoiceHandler(
             invoice = created;
             database.Invoices.Add(invoice);
         }
-        else if (!invoice.RequestHash.AsSpan().SequenceEqual(requestHash))
+        else if (invoice.Type != request.Type || !invoice.RequestHash.AsSpan().SequenceEqual(requestHash))
         {
-            return new IssueIncomeInvoiceResult.KeyReused();
+            return new IssueInvoiceResult.KeyReused();
         }
 
         return invoice.Status == StampingStatus.Stamped
-            ? new IssueIncomeInvoiceResult.Issued(invoice)
+            ? new IssueInvoiceResult.Issued(invoice)
             : await StampAsync(invoice, cancellationToken);
     }
 
-    private async Task<(Invoice? Invoice, IssueIncomeInvoiceResult? Failure)> CreateAsync(
-        IssueIncomeInvoiceCommand command, string idempotencyKey, byte[] requestHash, CancellationToken cancellationToken)
+    private async Task<(Invoice? Invoice, IssueInvoiceResult? Failure)> CreateAsync(
+        InvoiceRequest request, string idempotencyKey, byte[] requestHash, CancellationToken cancellationToken)
     {
         var now = clock.GetUtcNow();
-        var date = command.Date ?? MexicoTime.FromUtc(now);
+        var date = request.Date ?? MexicoTime.FromUtc(now);
 
-        using var signer = await seals.OpenSignerAsync(command.Issuer.Rfc, MexicoTime.ToUtc(date), cancellationToken);
+        using var signer = await seals.OpenSignerAsync(request.Issuer.Rfc, MexicoTime.ToUtc(date), cancellationToken);
         if (signer is null)
         {
-            return (null, new IssueIncomeInvoiceResult.NoDigitalSeal());
+            return (null, new IssueInvoiceResult.NoDigitalSeal());
         }
 
-        var content = InvoiceXmlMapper.Map(command, date);
+        var content = InvoiceXmlMapper.Map(request, date);
         var xml = InvoiceSealer.Seal(content, signer);
         if (XsdSchemaValidator.Validate(xml) is { Count: > 0 } problems)
         {
-            return (null, new IssueIncomeInvoiceResult.Invalid(problems));
+            return (null, new IssueInvoiceResult.Invalid(problems));
         }
 
         return (new Invoice
         {
-            Type = InvoiceType.Income,
-            IssuerRfc = command.Issuer.Rfc,
-            ReceiverRfc = command.Receiver.Rfc,
-            Series = command.Series,
-            Folio = command.Folio,
+            Type = request.Type,
+            IssuerRfc = request.Issuer.Rfc,
+            ReceiverRfc = request.Receiver.Rfc,
+            Series = request.Series,
+            Folio = request.Folio,
             Total = content.Total,
-            Currency = command.Currency,
+            Currency = request.Currency,
             CreatedAt = now,
             SealedXml = ToBytes(xml),
             IdempotencyKey = idempotencyKey,
@@ -81,7 +81,7 @@ public partial class IssueIncomeInvoiceHandler(
         }, null);
     }
 
-    private async Task<IssueIncomeInvoiceResult> StampAsync(Invoice invoice, CancellationToken cancellationToken)
+    private async Task<IssueInvoiceResult> StampAsync(Invoice invoice, CancellationToken cancellationToken)
     {
         // An unanswered invoice can only go to the same PAC, which returns the same stamp if it already stamped it.
         var isRetry = invoice.Status == StampingStatus.Submitted;
@@ -125,25 +125,25 @@ public partial class IssueIncomeInvoiceHandler(
             // Another request with the same key saved its answer first.
             await database.Entry(invoice).ReloadAsync(CancellationToken.None);
             return invoice.Status == StampingStatus.Stamped
-                ? new IssueIncomeInvoiceResult.Issued(invoice)
-                : new IssueIncomeInvoiceResult.InProgress();
+                ? new IssueInvoiceResult.Issued(invoice)
+                : new IssueInvoiceResult.InProgress();
         }
 
         return result switch
         {
-            StampingResult.Stamped => new IssueIncomeInvoiceResult.Issued(invoice),
-            StampingResult.Rejected rejected => new IssueIncomeInvoiceResult.Rejected(rejected.Reason),
-            StampingResult.Refused when !isRetry => new IssueIncomeInvoiceResult.PacUnavailable(),
-            _ => new IssueIncomeInvoiceResult.Unconfirmed(invoice),
+            StampingResult.Stamped => new IssueInvoiceResult.Issued(invoice),
+            StampingResult.Rejected rejected => new IssueInvoiceResult.Rejected(rejected.Reason),
+            StampingResult.Refused when !isRetry => new IssueInvoiceResult.PacUnavailable(),
+            _ => new IssueInvoiceResult.Unconfirmed(invoice),
         };
     }
 
     // An invoice that was not saved conflicts with another one because of its key or its XML.
-    private async Task<IssueIncomeInvoiceResult> DescribeConflictAsync(Invoice invoice, CancellationToken cancellationToken) =>
+    private async Task<IssueInvoiceResult> DescribeConflictAsync(Invoice invoice, CancellationToken cancellationToken) =>
         await database.Invoices.AnyAsync(
             i => i.IssuerRfc == invoice.IssuerRfc && i.IdempotencyKey == invoice.IdempotencyKey, cancellationToken)
-            ? new IssueIncomeInvoiceResult.InProgress()
-            : new IssueIncomeInvoiceResult.Duplicate();
+            ? new IssueInvoiceResult.InProgress()
+            : new IssueInvoiceResult.Duplicate();
 
     private static bool IsConflict(DbUpdateException exception) =>
         exception is DbUpdateConcurrencyException

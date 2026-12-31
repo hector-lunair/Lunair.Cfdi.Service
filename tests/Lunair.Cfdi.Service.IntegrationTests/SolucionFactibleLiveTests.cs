@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Xml.Linq;
-using Lunair.Cfdi.Service.Features.Stamping.IssueIncomeInvoice;
+using Lunair.Cfdi.Service.Domain.Invoices;
+using Lunair.Cfdi.Service.Features.Stamping;
 using Lunair.Cfdi.Service.Infrastructure.Pac;
 using Lunair.Cfdi.Service.Infrastructure.TaxAuthority;
 using Lunair.Cfdi.Service.UnitTests;
@@ -64,6 +65,22 @@ public class SolucionFactibleLiveTests
         Assert.True(result is CancellationResult.Received or CancellationResult.Cancelled, result.ToString());
     }
 
+    [Fact]
+    public async Task Stamps_expense_invoices()
+    {
+        SkipUnlessLive();
+        var token = TestContext.Current.CancellationToken;
+        using var http = new HttpClient();
+        var pac = new SolucionFactibleClient(http, Options.Create(ReadOptions()));
+        var income = Assert.IsType<StampingResult.Stamped>(await pac.StampAsync(CreateSealedXml(), token));
+
+        var creditNote = await pac.StampAsync(
+            CreateSealedExpense("03", new RelatedInvoices { Type = "01", Uuids = [income.Uuid] }), token);
+        Assert.True(creditNote is StampingResult.Stamped, creditNote.ToString());
+        var futureDiscount = await pac.StampAsync(CreateSealedExpense("23"), token);
+        Assert.True(futureDiscount is StampingResult.Stamped, futureDiscount.ToString());
+    }
+
     private static void SkipUnlessLive() =>
         Assert.SkipUnless(Environment.GetEnvironmentVariable("SF_LIVE") == "1", "Set SF_LIVE=1 to call the PAC.");
 
@@ -77,14 +94,28 @@ public class SolucionFactibleLiveTests
     {
         var body = IssueIncomeInvoiceTests.CreateSample();
         body["folio"] = Guid.NewGuid().ToString();
-        var command = body.Deserialize<IssueIncomeInvoiceCommand>(JsonSerializerOptions.Web)!;
+        var command = body.Deserialize<IssueIncomeInvoice.Command>(JsonSerializerOptions.Web)!;
         if (replaces is { } replaced)
         {
             command = command with { RelatedInvoices = [new() { Type = "04", Uuids = [replaced] }] };
         }
 
+        return Seal(command);
+    }
+
+    private static byte[] CreateSealedExpense(string paymentForm, params RelatedInvoices[] related)
+    {
+        var body = IssueIncomeInvoiceTests.CreateSample();
+        body["folio"] = Guid.NewGuid().ToString();
+        body["paymentForm"] = paymentForm;
+        body["receiver"]!["cfdiUse"] = "G02";
+        return Seal(body.Deserialize<IssueExpenseInvoice.Command>(JsonSerializerOptions.Web)! with { RelatedInvoices = related });
+    }
+
+    private static byte[] Seal(InvoiceRequest request)
+    {
         using var signer = TestCertificate.OpenSigner();
-        var xml = InvoiceSealer.Seal(InvoiceXmlMapper.Map(command, MexicoTime.FromUtc(DateTimeOffset.UtcNow)), signer);
+        var xml = InvoiceSealer.Seal(InvoiceXmlMapper.Map(request, MexicoTime.FromUtc(DateTimeOffset.UtcNow)), signer);
         using var stream = new MemoryStream();
         xml.Save(stream, SaveOptions.DisableFormatting);
         return stream.ToArray();

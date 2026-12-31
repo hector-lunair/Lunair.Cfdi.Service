@@ -1,38 +1,32 @@
-using System.ComponentModel.DataAnnotations;
 using Lunair.Cfdi.Service.Domain.Invoices;
+using Lunair.Cfdi.Service.Infrastructure.Pac;
 using Microsoft.AspNetCore.Http.HttpResults;
-using Microsoft.AspNetCore.Mvc;
 
-namespace Lunair.Cfdi.Service.Features.Stamping.IssueIncomeInvoice;
+namespace Lunair.Cfdi.Service.Shared;
 
-public static class IssueIncomeInvoiceEndpoint
+/// <summary>The responses of the endpoints that issue invoices.</summary>
+public static class IssueInvoiceResponses
 {
-    public static void MapIssueIncomeInvoice(this IEndpointRouteBuilder app) => app.MapPost("/income", HandleAsync);
-
-    private static async Task<IResult> HandleAsync(
-        IssueIncomeInvoiceCommand command,
-        [FromHeader(Name = "Idempotency-Key"), Required, StringLength(Invoice.MaxIdempotencyKeyLength)] string idempotencyKey,
-        IssueIncomeInvoiceHandler handler,
-        CancellationToken cancellationToken) =>
-        await handler.HandleAsync(command, idempotencyKey, cancellationToken) switch
+    public static IResult ToResponse(this IssueInvoiceResult result) =>
+        result switch
         {
-            IssueIncomeInvoiceResult.Issued issued =>
+            IssueInvoiceResult.Issued issued =>
                 TypedResults.Created((string?)null, IssuedInvoice.From(issued.Invoice)),
-            IssueIncomeInvoiceResult.Unconfirmed unconfirmed =>
+            IssueInvoiceResult.Unconfirmed unconfirmed =>
                 TypedResults.Accepted((string?)null, IssuedInvoice.From(unconfirmed.Invoice)),
-            IssueIncomeInvoiceResult.Invalid invalid => TypedResults.ValidationProblem(
+            IssueInvoiceResult.Invalid invalid => TypedResults.ValidationProblem(
                 new Dictionary<string, string[]> { ["cfdi"] = [.. invalid.Problems] },
                 detail: "The invoice doesn't follow the SAT's schema."),
-            IssueIncomeInvoiceResult.Rejected rejected => Problem(
+            IssueInvoiceResult.Rejected rejected => Problem(
                 StatusCodes.Status422UnprocessableEntity, "The PAC rejected the invoice.", rejected.Reason),
-            IssueIncomeInvoiceResult.NoDigitalSeal => Problem(
+            IssueInvoiceResult.NoDigitalSeal => Problem(
                 StatusCodes.Status422UnprocessableEntity, "The issuer has no CSD that is valid on the invoice's date."),
-            IssueIncomeInvoiceResult.KeyReused => Problem(
+            IssueInvoiceResult.KeyReused => Problem(
                 StatusCodes.Status422UnprocessableEntity, "The Idempotency-Key was already used for a different invoice."),
-            IssueIncomeInvoiceResult.Duplicate => Problem(
+            IssueInvoiceResult.Duplicate => Problem(
                 StatusCodes.Status409Conflict, "An identical invoice already exists with a different Idempotency-Key.",
                 "To issue another one, change its folio or its date."),
-            IssueIncomeInvoiceResult.InProgress => Problem(
+            IssueInvoiceResult.InProgress => Problem(
                 StatusCodes.Status409Conflict, "Another request with the same Idempotency-Key is in progress."),
             _ => Problem(
                 StatusCodes.Status503ServiceUnavailable, "The invoice wasn't stamped because the PAC isn't available.",
