@@ -39,6 +39,9 @@ public sealed record IssueIncomeInvoiceCommand : IValidatableObject
 
     public required InvoiceReceiver Receiver { get; init; }
 
+    /// <summary>CfdiRelacionados: earlier CFDIs that this one refers to, such as the invoice that it replaces.</summary>
+    public IReadOnlyList<RelatedInvoices> RelatedInvoices { get; init; } = [];
+
     [MinLength(1)]
     public required IReadOnlyList<InvoiceItem> Items { get; init; }
 
@@ -62,6 +65,11 @@ public sealed record IssueIncomeInvoiceCommand : IValidatableObject
         if (Items.Any(item => item is null))
         {
             yield return new("The items can't be null.", [nameof(Items)]);
+        }
+
+        if (RelatedInvoices.Any(related => related is null))
+        {
+            yield return new("The related invoices can't be null.", [nameof(RelatedInvoices)]);
         }
 
         if (Date is { Kind: not DateTimeKind.Unspecified })
@@ -105,6 +113,28 @@ public sealed record InvoiceReceiver
 
     /// <summary>UsoCFDI, such as G03 for general expenses.</summary>
     public required string CfdiUse { get; init; }
+}
+
+public sealed record RelatedInvoices : IValidatableObject
+{
+    /// <summary>
+    /// TipoRelacion: 02 (debit note), 04 (replaces them), 06 (invoices earlier transfers of goods) or 07 (applies an advance payment).
+    /// The SAT's other types are for credit notes, returns and transfers, which aren't income invoices.
+    /// </summary>
+    [AllowedValues("02", "04", "06", "07")]
+    public required string Type { get; init; }
+
+    /// <summary>The folios fiscales. They can be from invoices that this service didn't issue.</summary>
+    [MinLength(1)]
+    public required IReadOnlyList<Guid> Uuids { get; init; }
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (Uuids.Contains(Guid.Empty) || Uuids.Distinct().Count() != Uuids.Count)
+        {
+            yield return new("The UUIDs can't be empty or repeated.", [nameof(Uuids)]);
+        }
+    }
 }
 
 public sealed record InvoiceItem : IValidatableObject

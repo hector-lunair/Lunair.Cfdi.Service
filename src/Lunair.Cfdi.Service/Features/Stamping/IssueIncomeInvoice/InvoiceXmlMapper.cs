@@ -38,6 +38,11 @@ public static class InvoiceXmlMapper
             },
         };
 
+        foreach (var related in command.RelatedInvoices)
+        {
+            invoice.CfdiRelacionados.Add(MapRelated(related));
+        }
+
         foreach (var item in command.Items)
         {
             invoice.Conceptos.Add(MapItem(item));
@@ -49,6 +54,17 @@ public static class InvoiceXmlMapper
 
     /// <summary>Rounds an amount and gives it exactly 2 decimals.</summary>
     public static decimal Round(decimal amount) => decimal.Round(amount, 2, MidpointRounding.AwayFromZero) + 0.00m;
+
+    private static ComprobanteCfdiRelacionados MapRelated(RelatedInvoices related)
+    {
+        var node = new ComprobanteCfdiRelacionados { TipoRelacion = related.Type };
+        foreach (var uuid in related.Uuids)
+        {
+            node.CfdiRelacionado.Add(new() { Uuid = uuid.ToString().ToUpperInvariant() });
+        }
+
+        return node;
+    }
 
     private static ComprobanteConceptosConcepto MapItem(InvoiceItem item)
     {

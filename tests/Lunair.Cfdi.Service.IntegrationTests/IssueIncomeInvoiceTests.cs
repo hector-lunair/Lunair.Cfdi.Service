@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
+using System.Xml.Linq;
 using Lunair.Cfdi.Service.Domain.Invoices;
 using Lunair.Cfdi.Service.Infrastructure.Pac;
 using Microsoft.EntityFrameworkCore;
@@ -40,6 +41,21 @@ public sealed class IssueIncomeInvoiceTests : IDisposable
         Assert.Equal(saved.Uuid, (Guid?)body["uuid"]);
         Assert.Equal(saved.StampedXml, Convert.FromBase64String((string)body["stampedXml"]!));
         Assert.Equal(_app.Pac.Requests.Single(), saved.SealedXml);
+    }
+
+    [Fact]
+    public async Task Sends_the_invoice_that_it_replaces_to_the_pac()
+    {
+        var replaced = Guid.NewGuid();
+        var body = CreateBody();
+        body["relatedInvoices"] = new JsonArray(new JsonObject { ["type"] = "04", ["uuids"] = new JsonArray(replaced) });
+
+        Assert.Equal(HttpStatusCode.Created, (await PostAsync(body)).StatusCode);
+
+        XNamespace cfdi = "http://www.sat.gob.mx/cfd/4";
+        var related = XDocument.Load(new MemoryStream(_app.Pac.Requests.Single())).Root!.Element(cfdi + "CfdiRelacionados")!;
+        Assert.Equal("04", (string?)related.Attribute("TipoRelacion"));
+        Assert.Equal(replaced, (Guid?)related.Element(cfdi + "CfdiRelacionado")!.Attribute("UUID"));
     }
 
     [Fact]
@@ -136,6 +152,12 @@ public sealed class IssueIncomeInvoiceTests : IDisposable
     [InlineData("items", "[]")]
     [InlineData("items", "[null]")]
     [InlineData("issuer", "null")]
+    [InlineData("relatedInvoices", "[null]")]
+    [InlineData("relatedInvoices", """[{ "type": "04", "uuids": [] }]""")]
+    [InlineData("relatedInvoices", """[{ "type": "01", "uuids": ["5fb2822e-396d-4725-8521-cdc4bdd20ccf"] }]""")]
+    [InlineData("relatedInvoices", """[{ "type": "04", "uuids": ["00000000-0000-0000-0000-000000000000"] }]""")]
+    [InlineData("relatedInvoices",
+        """[{ "type": "04", "uuids": ["5fb2822e-396d-4725-8521-cdc4bdd20ccf", "5FB2822E-396D-4725-8521-CDC4BDD20CCF"] }]""")]
     public async Task Invalid_data_is_not_sent_to_the_pac(string field, string value)
     {
         var body = CreateBody();
