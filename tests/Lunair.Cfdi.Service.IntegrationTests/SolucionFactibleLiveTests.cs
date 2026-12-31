@@ -47,20 +47,42 @@ public class SolucionFactibleLiveTests
         Assert.True(second is CancellationResult.Received or CancellationResult.Cancelled, second.ToString());
     }
 
+    [Fact]
+    public async Task Cancels_an_invoice_that_another_one_replaces()
+    {
+        SkipUnlessLive();
+        var token = TestContext.Current.CancellationToken;
+        using var http = new HttpClient();
+        var pac = new SolucionFactibleClient(http, Options.Create(ReadOptions()));
+        var original = Assert.IsType<StampingResult.Stamped>(await pac.StampAsync(CreateSealedXml(), token));
+
+        var replacement = await pac.StampAsync(CreateSealedXml(replaces: original.Uuid), token);
+        Assert.True(replacement is StampingResult.Stamped, replacement.ToString());
+        var request = CreateCancellation(original.Uuid, "01", ((StampingResult.Stamped)replacement).Uuid);
+        var result = await pac.CancelAsync(request, token);
+
+        Assert.True(result is CancellationResult.Received or CancellationResult.Cancelled, result.ToString());
+    }
+
     private static void SkipUnlessLive() =>
         Assert.SkipUnless(Environment.GetEnvironmentVariable("SF_LIVE") == "1", "Set SF_LIVE=1 to call the PAC.");
 
-    private static byte[] CreateCancellation(Guid uuid)
+    private static byte[] CreateCancellation(Guid uuid, string reason = "02", Guid? replacement = null)
     {
         using var signer = TestCertificate.OpenSigner();
-        return CancellationRequest.Create(uuid, "02", null, MexicoTime.FromUtc(DateTimeOffset.UtcNow), signer);
+        return CancellationRequest.Create(uuid, reason, replacement, MexicoTime.FromUtc(DateTimeOffset.UtcNow), signer);
     }
 
-    private static byte[] CreateSealedXml()
+    private static byte[] CreateSealedXml(Guid? replaces = null)
     {
         var body = IssueIncomeInvoiceTests.CreateSample();
         body["folio"] = Guid.NewGuid().ToString();
         var command = body.Deserialize<IssueIncomeInvoiceCommand>(JsonSerializerOptions.Web)!;
+        if (replaces is { } replaced)
+        {
+            command = command with { RelatedInvoices = [new() { Type = "04", Uuids = [replaced] }] };
+        }
+
         using var signer = TestCertificate.OpenSigner();
         var xml = InvoiceSealer.Seal(InvoiceXmlMapper.Map(command, MexicoTime.FromUtc(DateTimeOffset.UtcNow)), signer);
         using var stream = new MemoryStream();

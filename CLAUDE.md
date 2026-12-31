@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Lunair's service for interacting with the SAT (Mexico's tax authority). It handles the full lifecycle of a CFDI (electronic invoice): XML generation, signing (sellado), stamping (timbrado), cancellation and status checks. It is an HTTP API on .NET 11 that stores its data in PostgreSQL.
 
-**Status:** `POST /digital-seals` saves an issuer's CSD `POST /invoices/income` seals and stamps an income invoice, `POST /invoices/{uuid}/cancellation` cancels it and `GET /invoices/{uuid}/tax-status` asks the SAT for its status. The other invoice types, related CFDIs and a background job that checks pending cancellations don't exist yet: for them, this file describes the design to follow.
+**Status:** `POST /digital-seals` saves an issuer's CSD, `POST /invoices/income` seals and stamps an income invoice, `POST /invoices/{uuid}/cancellation` cancels it and `GET /invoices/{uuid}/tax-status` asks the SAT for its status. The other invoice types and a background job that checks pending cancellations don't exist yet: for them, this file describes the design to follow.
 
 ## Commands
 
@@ -36,7 +36,7 @@ Tests use xUnit v3 on Microsoft.Testing.Platform (set in `global.json`), so `--f
 
 - Start the name of every new branch with `feature/`.
 - SonarQube Cloud analyzes every pull request to `main` (`.github/workflows/sonar.yml`). After you open one or push to it, run `gh pr checks <PR> --watch`. If the quality gate fails, fix the issues in the code. Don't suppress a rule or mark an issue as accepted without asking the user.
-- The project (`hector-lunair_Lunair.Cfdi.Service`) is private, so SonarQube's API needs a token to show the details.
+- The project's key in SonarQube is `hector-lunair_Lunair.Cfdi.Service`.
 
 ## Architecture
 
@@ -66,6 +66,7 @@ The first PAC is Solución Factible, a SOAP service. Its test URL and credential
 - **Stamping goes through a PAC**, a provider authorized by the SAT, which adds the `TimbreFiscalDigital` complement with the UUID. Store the stamped XML exactly as received: never deserialize and rewrite it.
 - **Don't fail over to another PAC after an ambiguous result.** The service uses several PACs, and one that timed out may still have stamped the CFDI, so sending it to another could issue the invoice twice. Fail over only when the first PAC certainly didn't stamp it. Otherwise, find out first. Record which PAC handled each CFDI.
 - **Cancellation may not be immediate.** It needs a reason code (`01` to `04`; `01` also needs the UUID of the replacement CFDI), and some cancellations wait for the recipient to accept. Treat it as a process with states: the SAT's code `201` only means that it received the request, and only `202` or the status check confirm the cancellation. Repeating a request is safe.
+- **To replace an invoice, issue the new one first**, with the old UUID in `relatedInvoices` under type `04`. Then cancel the old one with reason `01` and the new UUID.
 - **Cancellation requests are signed here too** (`CancellationRequest`), with SHA-1 as in the PAC's example. Don't use the PAC's `cancelar`, because it needs the issuer's private key.
 - **An invoice is saved as submitted before the PAC is called.** `Invoice` enforces this rule and the one above: only a pending or rejected invoice can be submitted. Call `Reject` only when the PAC certainly didn't stamp it.
 - **An unanswered invoice is sent again to the same PAC, unchanged.** `IPacClient` requires that the same XML always gets the same stamp. Clients retry with the same `Idempotency-Key`. On a retry, `Refused` (such as a wrong password) doesn't prove that the first attempt failed, but `Rejected` does.

@@ -67,6 +67,24 @@ public class InvoiceXmlMapperTests
         AssertValid(invoice);
     }
 
+    [Fact]
+    public void Related_invoices_are_grouped_by_type_and_sealed()
+    {
+        var replaced = Guid.Parse("5fb2822e-396d-4725-8521-cdc4bdd20ccf");
+        var advances = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        var command = Command(Item(quantity: 1, price: 100) with { TaxObject = "01" }) with
+        {
+            RelatedInvoices = [new() { Type = "04", Uuids = [replaced] }, new() { Type = "07", Uuids = advances }],
+        };
+
+        var invoice = InvoiceXmlMapper.Map(command, Date);
+
+        Assert.Equal(["04", "07"], invoice.CfdiRelacionados.Select(r => r.TipoRelacion));
+        Assert.Equal("5FB2822E-396D-4725-8521-CDC4BDD20CCF", Assert.Single(invoice.CfdiRelacionados[0].CfdiRelacionado).Uuid);
+        Assert.Equal(advances, invoice.CfdiRelacionados[1].CfdiRelacionado.Select(r => Guid.Parse(r.Uuid)));
+        AssertValid(invoice);
+    }
+
     private static void AssertValid(Lunair.Cfdi.Service.Infrastructure.TaxAuthority.Cfdi40.Comprobante invoice)
     {
         using var signer = TestCertificate.OpenSigner();
