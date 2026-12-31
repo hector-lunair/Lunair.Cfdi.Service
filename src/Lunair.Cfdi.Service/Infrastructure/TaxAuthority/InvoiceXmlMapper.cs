@@ -9,17 +9,31 @@ public static class InvoiceXmlMapper
     private const string Rate = "Tasa";
     private const string Exempt = "Exento";
 
-    public static Comprobante Map(InvoiceRequest request, DateTime date)
+    public static Comprobante Map(ItemizedInvoiceRequest request, DateTime date)
+    {
+        var invoice = MapCommonData(request, date);
+        invoice.FormaPago = request.PaymentForm;
+        invoice.MetodoPago = request.PaymentMethod;
+        invoice.Moneda = request.Currency;
+        invoice.TipoCambio = request.ExchangeRate;
+
+        foreach (var item in request.Items)
+        {
+            invoice.Conceptos.Add(MapItem(item));
+        }
+
+        SetTotals(invoice);
+        return invoice;
+    }
+
+    /// <summary>Maps what every type of invoice has.</summary>
+    public static Comprobante MapCommonData(InvoiceRequest request, DateTime date)
     {
         var invoice = new Comprobante
         {
             Serie = request.Series,
             Folio = request.Folio,
             Fecha = date,
-            FormaPago = request.PaymentForm,
-            MetodoPago = request.PaymentMethod,
-            Moneda = request.Currency,
-            TipoCambio = request.ExchangeRate,
             TipoDeComprobante = GetTypeCode(request.Type),
             Exportacion = "01",
             LugarExpedicion = request.PlaceOfIssue,
@@ -44,12 +58,6 @@ public static class InvoiceXmlMapper
             invoice.CfdiRelacionados.Add(MapRelated(related));
         }
 
-        foreach (var item in request.Items)
-        {
-            invoice.Conceptos.Add(MapItem(item));
-        }
-
-        SetTotals(invoice);
         return invoice;
     }
 
@@ -57,6 +65,7 @@ public static class InvoiceXmlMapper
     {
         InvoiceType.Income => "I",
         InvoiceType.Expense => "E",
+        InvoiceType.Payment => "P",
         _ => throw new ArgumentOutOfRangeException(nameof(type), type, "This type of invoice can't be issued yet."),
     };
 
@@ -164,5 +173,5 @@ public static class InvoiceXmlMapper
     }
 
     // The SAT's catalog writes rates with 6 decimals. Extra decimals are kept, so that the schema reports them.
-    private static decimal FormatRate(decimal rate) => rate + 0.000000m;
+    public static decimal FormatRate(decimal rate) => rate + 0.000000m;
 }

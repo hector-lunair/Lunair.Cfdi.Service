@@ -4,9 +4,6 @@ namespace Lunair.Cfdi.Service.Domain.Invoices;
 
 public sealed record InvoiceItem : IValidatableObject
 {
-    // Keeps the product of quantity and price inside what a decimal and the schema can hold.
-    private const decimal Maximum = 999_999_999m;
-
     /// <summary>ClaveProdServ.</summary>
     public required string ProductCode { get; init; }
 
@@ -34,16 +31,16 @@ public sealed record InvoiceItem : IValidatableObject
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
-        if (Quantity is <= 0 or > Maximum)
+        if (Quantity is <= 0 or > Money.Maximum)
         {
-            yield return new($"The quantity must be more than 0 and at most {Maximum}.", [nameof(Quantity)]);
+            yield return new($"The quantity must be more than 0 and at most {Money.Maximum}.", [nameof(Quantity)]);
         }
 
-        if (UnitPrice is < 0 or > Maximum)
+        if (UnitPrice is < 0 or > Money.Maximum)
         {
-            yield return new($"The unit price must be from 0 to {Maximum}.", [nameof(UnitPrice)]);
+            yield return new($"The unit price must be from 0 to {Money.Maximum}.", [nameof(UnitPrice)]);
         }
-        else if (Quantity is > 0 and <= Maximum && (Discount < 0 || Discount > Money.Round(Quantity * UnitPrice)))
+        else if (Quantity is > 0 and <= Money.Maximum && (Discount < 0 || Discount > Money.Round(Quantity * UnitPrice)))
         {
             yield return new("The discount must be from 0 to the amount of the line.", [nameof(Discount)]);
         }

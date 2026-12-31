@@ -20,9 +20,13 @@ public static class XsdSchemaValidator
 
     private static XmlSchemaSet Load()
     {
-        using var reader = EmbeddedSchemaResolver.OpenReader("cfdv40.xsd");
         var schemas = new XmlSchemaSet { XmlResolver = new EmbeddedSchemaResolver() };
-        schemas.Add(targetNamespace: null, reader);
+        foreach (var fileName in new[] { "cfdv40.xsd", "Pagos20.xsd" })
+        {
+            using var reader = EmbeddedSchemaResolver.OpenReader(fileName);
+            schemas.Add(targetNamespace: null, reader);
+        }
+
         schemas.Compile();
 
         return schemas;

@@ -9,7 +9,11 @@ namespace Lunair.Cfdi.Service.Infrastructure.TaxAuthority;
 /// <summary>Turns an invoice into sealed XML, ready to be stamped.</summary>
 public static class InvoiceSealer
 {
+    /// <summary>The namespace of the payment complement, whose prefix must be pago20.</summary>
+    public const string PaymentsNamespace = "http://www.sat.gob.mx/Pagos20";
+
     private static readonly XNamespace Cfdi = "http://www.sat.gob.mx/cfd/4";
+    private static readonly XNamespace Payments = PaymentsNamespace;
     private static readonly XNamespace Xsi = XmlSchema.InstanceNamespace;
     private static readonly XmlSerializer Serializer = new(typeof(Comprobante));
 
@@ -46,9 +50,16 @@ public static class InvoiceSealer
             Serializer.Serialize(writer, invoice, namespaces);
         }
 
-        xml.Root!.SetAttributeValue(
-            Xsi + "schemaLocation",
-            $"{Cfdi} http://www.sat.gob.mx/sitio_internet/cfd/4/cfdv40.xsd");
+        var schemaLocation = $"{Cfdi} http://www.sat.gob.mx/sitio_internet/cfd/4/cfdv40.xsd";
+        if (xml.Root!.Element(Cfdi + "Complemento")?.Element(Payments + "Pagos") is { } payments)
+        {
+            // The SAT wants complements declared in the root.
+            payments.Attributes().Where(a => a.IsNamespaceDeclaration).Remove();
+            xml.Root.SetAttributeValue(XNamespace.Xmlns + "pago20", Payments.NamespaceName);
+            schemaLocation += $" {Payments} http://www.sat.gob.mx/sitio_internet/cfd/Pagos/Pagos20.xsd";
+        }
+
+        xml.Root.SetAttributeValue(Xsi + "schemaLocation", schemaLocation);
 
         return xml;
     }
