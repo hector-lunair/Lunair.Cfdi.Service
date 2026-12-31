@@ -25,6 +25,10 @@ dotnet ef migrations add <Name> -p src/Lunair.Cfdi.Service -o Infrastructure/Per
 # Stamp and cancel test invoices in the PAC's test environment with the credentials in sf.userprefs. Skipped without SF_LIVE.
 SF_LIVE=1 dotnet test --project tests/Lunair.Cfdi.Service.IntegrationTests/Lunair.Cfdi.Service.IntegrationTests.csproj --filter-class "*SolucionFactibleLiveTests"
 
+# The production image, and a check of the Azure files that changes nothing
+docker build --platform linux/amd64 -f src/Lunair.Cfdi.Service/Dockerfile -t lunair-cfdi .
+az bicep build -f infra/cfdi-app.bicep --stdout
+
 schemas/generate.sh    # download the SAT's schemas and XSLT again and regenerate the CFDI classes
 ```
 
@@ -60,6 +64,14 @@ Use plain Minimal APIs, without Carter or MediatR. Commands validate themselves 
 Every endpoint needs an access token from `Lunair.Identity` for the audience `lunair-cfdi-api`, and each endpoint checks one of the scopes in `Shared/Scopes.cs`. Scopes aren't limited to a company: a token can issue for any issuer whose CSD is saved.
 
 The first PAC is Solución Factible, a SOAP service. Its test URL and credentials are in `sf.userprefs`, which Git ignores: never print them or copy them into a tracked file.
+
+## Azure
+
+`infra/README.md` explains how to deploy to Azure Container Apps. Nothing deploys the Bicep files automatically, and `image.yml` does nothing until its GitHub variables exist.
+
+- The service shares its PostgreSQL server (35 connections) and the free monthly hours of Container Apps with `Lunair.Identity`. That's why it has one replica, 5 pooled connections and no fixed schedule. Check both limits before you raise any of them.
+- The app's database user can't change the schema: the administrator runs the migrations before a version that needs them is deployed.
+- The repository is public, so passwords and the PAC's address are only parameters that Azure asks for. Never give them a default value.
 
 ## CFDI rules that shape the design
 

@@ -7,6 +7,7 @@ HTTP API that issues and cancels CFDIs, Mexico's electronic invoices, with the S
 | `src/Lunair.Cfdi.Service` | The API |
 | `tests` | Unit, integration and architecture tests |
 | `schemas` | The SAT's schemas and XSLT, and the script that generates the CFDI classes from them |
+| `infra` | The Azure resources and [how to deploy them](infra/README.md) |
 | `compose.yaml` | PostgreSQL for local development |
 
 The design and the rules behind it are in [`CLAUDE.md`](CLAUDE.md).
@@ -188,7 +189,7 @@ Restart the app to apply the migration locally.
 
 ## Production
 
-The service isn't deployed yet. The app doesn't migrate the production database itself: generate a script and run it before deploying a release that changes the schema.
+The service runs in Azure Container Apps once you follow [`infra/README.md`](infra/README.md). The app doesn't migrate the production database itself: generate a script and run it before deploying a release that changes the schema.
 
 ```sh
 dotnet ef migrations script --idempotent -p src/Lunair.Cfdi.Service -o migrate.sql
@@ -206,4 +207,5 @@ Required settings, as environment variables:
 
 - **Don't lose the Key Vault key or the `DataProtectionKeys` table.** Without them, the saved CSDs can't be read and have to be uploaded again.
 - The app signs in to Key Vault with `DefaultAzureCredential`, such as a managed identity that can wrap and unwrap with the key.
+- To sign in with a user-assigned identity, as in Azure Container Apps, set `AZURE_CLIENT_ID` to its client ID.
 - Keep the connection string and the PAC's password in Key Vault, never in this repository.
