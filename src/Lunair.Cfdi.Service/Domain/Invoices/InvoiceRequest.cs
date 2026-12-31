@@ -8,9 +8,6 @@ namespace Lunair.Cfdi.Service.Domain.Invoices;
 /// </summary>
 public abstract record InvoiceRequest : IValidatableObject
 {
-    // The amounts are rounded to 2 decimals, so only currencies that use 2 are accepted.
-    private static readonly string[] Currencies = ["MXN", "USD", "EUR"];
-
     public abstract InvoiceType Type { get; }
 
     /// <summary>The values of TipoRelacion that this type of invoice can have.</summary>
@@ -29,18 +26,6 @@ public abstract record InvoiceRequest : IValidatableObject
     [RegularExpression(Formats.PostalCode)]
     public required string PlaceOfIssue { get; init; }
 
-    /// <summary>FormaPago, such as 03 for a bank transfer.</summary>
-    public required string PaymentForm { get; init; }
-
-    /// <summary>MetodoPago: PUE (paid at once) or PPD (paid later or in parts).</summary>
-    [AllowedValues("PUE", "PPD")]
-    public required string PaymentMethod { get; init; }
-
-    public string Currency { get; init; } = "MXN";
-
-    /// <summary>TipoCambio: pesos per unit of the currency. Only for foreign currencies.</summary>
-    public decimal? ExchangeRate { get; init; }
-
     public required InvoiceIssuer Issuer { get; init; }
 
     public required InvoiceReceiver Receiver { get; init; }
@@ -48,31 +33,8 @@ public abstract record InvoiceRequest : IValidatableObject
     /// <summary>CfdiRelacionados: earlier CFDIs that this one refers to, such as the invoice that it replaces.</summary>
     public IReadOnlyList<RelatedInvoices> RelatedInvoices { get; init; } = [];
 
-    [MinLength(1)]
-    public required IReadOnlyList<InvoiceItem> Items { get; init; }
-
     public virtual IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
-        if (!Currencies.Contains(Currency))
-        {
-            yield return new($"The currency must be one of: {string.Join(", ", Currencies)}.", [nameof(Currency)]);
-        }
-
-        if (Currency == "MXN" ? ExchangeRate is not null : ExchangeRate is not > 0)
-        {
-            yield return new("The exchange rate is required for foreign currencies, and only for them.", [nameof(ExchangeRate)]);
-        }
-
-        if ((PaymentMethod == "PPD") != (PaymentForm == "99"))
-        {
-            yield return new("The payment form must be 99 when the payment method is PPD, and only then.", [nameof(PaymentForm)]);
-        }
-
-        if (Items.Any(item => item is null))
-        {
-            yield return new("The items can't be null.", [nameof(Items)]);
-        }
-
         if (RelatedInvoices.Any(related => related is null))
         {
             yield return new("The related invoices can't be null.", [nameof(RelatedInvoices)]);
@@ -122,7 +84,7 @@ public sealed record InvoiceReceiver
 
     public required string TaxRegime { get; init; }
 
-    /// <summary>UsoCFDI, such as G03 for general expenses.</summary>
+    /// <summary>UsoCFDI, such as G03 for general expenses. Always CP01 in payment complements.</summary>
     public required string CfdiUse { get; init; }
 }
 

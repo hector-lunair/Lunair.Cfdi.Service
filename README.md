@@ -44,11 +44,12 @@ Every endpoint except `/health` needs an access token from `Lunair.Identity` for
 | `POST /digital-seals` | `cfdi.digital-seals` | Saves an issuer's CSD, encrypted |
 | `POST /invoices/income` | `cfdi.issue` | Issues an income invoice, for a sale or a service |
 | `POST /invoices/expense` | `cfdi.issue` | Issues an expense invoice, such as a credit note |
+| `POST /invoices/payment` | `cfdi.issue` | Issues a payment complement, for the payments of invoices with `PPD` |
 | `GET /invoices/{uuid}` | `cfdi.read` | Returns a stamped invoice with its XML |
 | `POST /invoices/{uuid}/cancellation` | `cfdi.cancel` | Requests the cancellation of an invoice |
 | `GET /invoices/{uuid}/tax-status` | `cfdi.read` | Asks the SAT for the status of an invoice and saves the result of its cancellation |
 
-Payment complements, transfers and payroll aren't supported yet.
+Transfers and payroll aren't supported yet.
 
 ### Save a CSD
 
@@ -115,6 +116,33 @@ It has the same fields and responses as an income invoice, with these difference
 | `07` | Applies an advance payment | ✓ | ✓ |
 
 The service doesn't check that the related invoices exist, because they may have been issued elsewhere.
+
+### Issue a payment complement
+
+An invoice with the payment method `PPD` needs one for each payment received, by the fifth day of the following month. It uses the same responses and `Idempotency-Key` as the other invoices. Send the common fields (`series`, `folio`, `date`, `placeOfIssue`, `issuer` and `receiver`), with `CP01` as the receiver's `cfdiUse`, and the payments:
+
+```json
+"payments": [{
+  "date": "2026-12-29T12:00:00",
+  "paymentForm": "03",
+  "amount": 58,
+  "operationNumber": "SPEI-1",
+  "invoices": [{
+    "uuid": "<UUID of the income invoice>",
+    "installment": 1,
+    "total": 116,
+    "previousBalance": 116,
+    "amountPaid": 58,
+    "taxObject": "02",
+    "transferredTaxes": [{ "tax": "002", "rate": 0.16, "base": 100 }]
+  }]
+}]
+```
+
+- **Taxes:** copy `total` and the base of each tax from the whole invoice. The service calculates the part that this payment covers.
+- **Balance:** the service doesn't keep track of what is owed. Send the number of the payment in `installment` and what was owed before it in `previousBalance`.
+- **Currencies:** a payment that isn't in pesos needs `currency` and `exchangeRate`. An invoice in a different currency than its payment also needs `equivalence`: how many units of the invoice's currency equal one of the payment's.
+- **Corrections:** to replace a payment complement, send its UUID in `relatedInvoices` under type `04`. It's the only type accepted.
 
 ### Cancel an invoice
 

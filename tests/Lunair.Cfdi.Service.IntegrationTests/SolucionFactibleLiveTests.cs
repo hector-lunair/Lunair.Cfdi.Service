@@ -2,6 +2,8 @@ using System.Text.Json;
 using System.Xml.Linq;
 using Lunair.Cfdi.Service.Domain.Invoices;
 using Lunair.Cfdi.Service.Features.Stamping;
+using Lunair.Cfdi.Service.Features.Stamping.IssuePaymentComplement;
+using Lunair.Cfdi.Service.Infrastructure.TaxAuthority.Cfdi40;
 using Lunair.Cfdi.Service.Infrastructure.Pac;
 using Lunair.Cfdi.Service.Infrastructure.TaxAuthority;
 using Lunair.Cfdi.Service.UnitTests;
@@ -81,6 +83,50 @@ public class SolucionFactibleLiveTests
         Assert.True(futureDiscount is StampingResult.Stamped, futureDiscount.ToString());
     }
 
+    [Fact]
+    public async Task Stamps_payment_complements()
+    {
+        SkipUnlessLive();
+        var token = TestContext.Current.CancellationToken;
+        using var http = new HttpClient();
+        var pac = new SolucionFactibleClient(http, Options.Create(ReadOptions()));
+        var income = IssueIncomeInvoiceTests.CreateSample();
+        income["folio"] = Guid.NewGuid().ToString();
+        income["paymentMethod"] = "PPD";
+        income["paymentForm"] = "99";
+        var stamped = Assert.IsType<StampingResult.Stamped>(
+            await pac.StampAsync(Seal(income.Deserialize<IssueIncomeInvoice.Command>(JsonSerializerOptions.Web)!), token));
+
+        var command = CreatePayment();
+        var payment = command.Payments[0];
+        var invoice = payment.Invoices[0] with { Uuid = stamped.Uuid };
+
+        // Thirds and withheld taxes, so that the amounts need rounding.
+        var third = invoice with { AmountPaid = 38.67m, WithheldTaxes = [new() { Tax = "001", Rate = 0.0125m, Base = 100 }] };
+        await AssertStampedAsync(payment with { Amount = 38.67m, Invoices = [third] });
+
+        // Dollars that pay an invoice in pesos and another one in dollars.
+        var pesos = invoice with { AmountPaid = 116, Equivalence = 17.8912m };
+        var dollars = invoice with { AmountPaid = 33.33m, Currency = "USD" };
+        await AssertStampedAsync(payment with
+        {
+            Currency = "USD", ExchangeRate = 17.8912m, Amount = 39.82m, Invoices = [pesos, dollars],
+        });
+
+        // Pesos that pay an invoice in dollars.
+        await AssertStampedAsync(payment with
+        {
+            Amount = 1789.12m, Invoices = [invoice with { AmountPaid = 100, Currency = "USD", Equivalence = 0.0558933997m }],
+        });
+
+        async Task AssertStampedAsync(ReceivedPayment received)
+        {
+            var request = command with { Folio = Guid.NewGuid().ToString(), Payments = [received] };
+            var result = await pac.StampAsync(Seal(date => PaymentXmlMapper.Map(request, date)), token);
+            Assert.True(result is StampingResult.Stamped, result.ToString());
+        }
+    }
+
     private static void SkipUnlessLive() =>
         Assert.SkipUnless(Environment.GetEnvironmentVariable("SF_LIVE") == "1", "Set SF_LIVE=1 to call the PAC.");
 
@@ -112,10 +158,20 @@ public class SolucionFactibleLiveTests
         return Seal(body.Deserialize<IssueExpenseInvoice.Command>(JsonSerializerOptions.Web)! with { RelatedInvoices = related });
     }
 
-    private static byte[] Seal(InvoiceRequest request)
+    private static IssuePaymentComplementCommand CreatePayment()
+    {
+        var body = IssuePaymentComplementTests.CreateSample();
+        body["folio"] = Guid.NewGuid().ToString();
+        var command = body.Deserialize<IssuePaymentComplementCommand>(JsonSerializerOptions.Web)!;
+        return command with { Payments = [command.Payments[0] with { Date = MexicoTime.FromUtc(DateTimeOffset.UtcNow).AddDays(-1) }] };
+    }
+
+    private static byte[] Seal(ItemizedInvoiceRequest request) => Seal(date => InvoiceXmlMapper.Map(request, date));
+
+    private static byte[] Seal(Func<DateTime, Comprobante> map)
     {
         using var signer = TestCertificate.OpenSigner();
-        var xml = InvoiceSealer.Seal(InvoiceXmlMapper.Map(request, MexicoTime.FromUtc(DateTimeOffset.UtcNow)), signer);
+        var xml = InvoiceSealer.Seal(map(MexicoTime.FromUtc(DateTimeOffset.UtcNow)), signer);
         using var stream = new MemoryStream();
         xml.Save(stream, SaveOptions.DisableFormatting);
         return stream.ToArray();

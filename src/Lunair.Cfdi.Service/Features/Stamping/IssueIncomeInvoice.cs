@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using Lunair.Cfdi.Service.Domain.Invoices;
 using Lunair.Cfdi.Service.Infrastructure.Pac;
+using Lunair.Cfdi.Service.Infrastructure.TaxAuthority;
 using Lunair.Cfdi.Service.Shared;
 using Microsoft.AspNetCore.Mvc;
 
@@ -16,9 +17,10 @@ public static class IssueIncomeInvoice
         [FromHeader(Name = "Idempotency-Key"), Required, StringLength(Invoice.MaxIdempotencyKeyLength)] string idempotencyKey,
         InvoiceStamper stamper,
         CancellationToken cancellationToken) =>
-        (await stamper.IssueAsync(command, idempotencyKey, cancellationToken)).ToResponse();
+        (await stamper.IssueAsync(command, date => InvoiceXmlMapper.Map(command, date), idempotencyKey, cancellationToken))
+            .ToResponse();
 
-    public sealed record Command : InvoiceRequest
+    public sealed record Command : ItemizedInvoiceRequest
     {
         public override InvoiceType Type => InvoiceType.Income;
 

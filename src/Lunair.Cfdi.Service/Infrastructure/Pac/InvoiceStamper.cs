@@ -4,6 +4,7 @@ using System.Xml.Linq;
 using Lunair.Cfdi.Service.Domain.Invoices;
 using Lunair.Cfdi.Service.Infrastructure.Persistence;
 using Lunair.Cfdi.Service.Infrastructure.TaxAuthority;
+using Lunair.Cfdi.Service.Infrastructure.TaxAuthority.Cfdi40;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -18,8 +19,12 @@ public partial class InvoiceStamper(
     ILogger<InvoiceStamper> logger)
 {
     /// <summary>Issues the invoice or, if the key was already used, continues with the same one.</summary>
+    /// <param name="request">The data of the invoice.</param>
+    /// <param name="map">Creates the content of a new invoice, given its date.</param>
+    /// <param name="idempotencyKey">Chosen by the client.</param>
+    /// <param name="cancellationToken">Only stops it before the invoice is sent to the PAC.</param>
     public async Task<IssueInvoiceResult> IssueAsync(
-        InvoiceRequest request, string idempotencyKey, CancellationToken cancellationToken)
+        InvoiceRequest request, Func<DateTime, Comprobante> map, string idempotencyKey, CancellationToken cancellationToken)
     {
         var requestHash = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(request, request.GetType()));
         var invoice = await database.Invoices.SingleOrDefaultAsync(
@@ -27,7 +32,7 @@ public partial class InvoiceStamper(
 
         if (invoice is null)
         {
-            var (created, failure) = await CreateAsync(request, idempotencyKey, requestHash, cancellationToken);
+            var (created, failure) = await CreateAsync(request, map, idempotencyKey, requestHash, cancellationToken);
             if (created is null)
             {
                 return failure!;
@@ -47,7 +52,8 @@ public partial class InvoiceStamper(
     }
 
     private async Task<(Invoice? Invoice, IssueInvoiceResult? Failure)> CreateAsync(
-        InvoiceRequest request, string idempotencyKey, byte[] requestHash, CancellationToken cancellationToken)
+        InvoiceRequest request, Func<DateTime, Comprobante> map, string idempotencyKey, byte[] requestHash,
+        CancellationToken cancellationToken)
     {
         var now = clock.GetUtcNow();
         var date = request.Date ?? MexicoTime.FromUtc(now);
@@ -58,7 +64,7 @@ public partial class InvoiceStamper(
             return (null, new IssueInvoiceResult.NoDigitalSeal());
         }
 
-        var content = InvoiceXmlMapper.Map(request, date);
+        var content = map(date);
         var xml = InvoiceSealer.Seal(content, signer);
         if (XsdSchemaValidator.Validate(xml) is { Count: > 0 } problems)
         {
@@ -73,7 +79,7 @@ public partial class InvoiceStamper(
             Series = request.Series,
             Folio = request.Folio,
             Total = content.Total,
-            Currency = request.Currency,
+            Currency = content.Moneda,
             CreatedAt = now,
             SealedXml = ToBytes(xml),
             IdempotencyKey = idempotencyKey,

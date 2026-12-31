@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Lunair's service for interacting with the SAT (Mexico's tax authority). It handles the full lifecycle of a CFDI (electronic invoice): XML generation, signing (sellado), stamping (timbrado), cancellation and status checks. It is an HTTP API on .NET 11 that stores its data in PostgreSQL.
 
-**Status:** `POST /digital-seals` saves an issuer's CSD, `POST /invoices/income` and `POST /invoices/expense` seal and stamp an invoice, `POST /invoices/{uuid}/cancellation` cancels one and `GET /invoices/{uuid}/tax-status` asks the SAT for its status. The other invoice types don't exist yet: for them, this file describes the design to follow. Nothing checks pending cancellations in the background, by decision: clients call `tax-status`. `README.md` documents the endpoints for clients, so update it when they change.
+**Status:** `POST /digital-seals` saves an issuer's CSD, `POST /invoices/income`, `/expense` and `/payment` seal and stamp an invoice, `POST /invoices/{uuid}/cancellation` cancels one and `GET /invoices/{uuid}/tax-status` asks the SAT for its status. Transfers and payroll don't exist yet: for them, this file describes the design to follow. Nothing checks pending cancellations in the background, by decision: clients call `tax-status`. `README.md` documents the endpoints for clients, so update it when they change.
 
 ## Commands
 
@@ -45,7 +45,7 @@ Vertical Slice Architecture in a single project, `src/Lunair.Cfdi.Service`:
 - `Features/<Feature>/`: slices grouped by fiscal workflow (`Stamping`, `Cancellation`, `DigitalSeals`, `TaxCatalogs`). Each feature has a `<Feature>Module.cs` that registers its endpoints.
   - A complex slice (over about 200 lines) gets a folder: `CancelInvoice/` with `CancelInvoiceEndpoint`, `Command`, `Result`, `Handler` and helpers only it uses.
   - A simple one, such as a read query, is a single file directly in the feature folder: `GetInvoiceByUuid.cs`.
-  - Each type of invoice is a slice with only its own rules, in a `Command` that inherits from `InvoiceRequest` (`Domain/Invoices`). `InvoiceXmlMapper` builds the XML and `InvoiceStamper` (`Infrastructure/Pac`) seals, saves and stamps it, for all of them.
+  - Each type of invoice is a slice with only its own rules, in a command that inherits from `InvoiceRequest`, or from `ItemizedInvoiceRequest` if it has items (`Domain/Invoices`). `InvoiceXmlMapper` builds the XML of those with items, and `IssuePaymentComplement/` has its own `PaymentXmlMapper`. `InvoiceStamper` (`Infrastructure/Pac`) seals, saves and stamps all of them.
 - `Domain/`: entities, value objects and enums shared by slices (`Invoices/`, `Certificates/`).
 - `Infrastructure/`: `Pac/` (PAC clients behind `IPacClient`), `TaxAuthority/` (cadena original, sealing, XSD validation; it reads the SAT's files embedded from `schemas/cfdi40`, never from the network) and `Persistence/` (EF Core `CfdiDbContext` and migrations).
 - `Shared/`: code that isn't about a layer or a slice, such as endpoint filters and JSON converters.
@@ -72,6 +72,7 @@ The first PAC is Solución Factible, a SOAP service. Its test URL and credential
 - **An invoice is saved as submitted before the PAC is called.** `Invoice` enforces this rule and the one above: only a pending or rejected invoice can be submitted. Call `Reject` only when the PAC certainly didn't stamp it.
 - **An unanswered invoice is sent again to the same PAC, unchanged.** `IPacClient` requires that the same XML always gets the same stamp. Clients retry with the same `Idempotency-Key`. On a retry, `Refused` (such as a wrong password) doesn't prove that the first attempt failed, but `Rejected` does.
 - **Two invoices can't have the same XML**, because the PAC would return the same UUID for both. A unique index on `SealedXmlHash` stops the second one before it is sent.
+- **The PAC checks a payment complement's rounding.** Taxes are prorated by `amountPaid / total` with 6 decimals, and the totals in pesos are rounded only after adding everything up. If you change this, run the live tests: they cover partial payments and mixed currencies.
 - **CSDs are encrypted with Data Protection.** Always go through `DigitalSealStore`, and never write a key or its password to disk or logs. Its keys are saved in the same database, so outside Development they must be encrypted with the Key Vault key in `DataProtection:KeyVaultKey`, or the service doesn't start. Losing that key, or changing the application name or purpose, makes the saved CSDs unreadable.
 - **`Infrastructure/TaxAuthority/Cfdi40/Comprobante.cs` is generated.** Don't edit it: change `schemas/generate.sh`, or extend its partial classes in another file.
   - Catalog fields (`c_*`) are plain strings, because the script removes the catalog values. Neither the classes nor `schemas/cfdi40` check that a code exists.

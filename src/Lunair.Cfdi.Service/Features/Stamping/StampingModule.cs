@@ -1,3 +1,4 @@
+using Lunair.Cfdi.Service.Features.Stamping.IssuePaymentComplement;
 using Lunair.Cfdi.Service.Infrastructure.Pac;
 using Lunair.Cfdi.Service.Shared;
 
@@ -13,6 +14,7 @@ public static class StampingModule
         var issuing = app.MapGroup("/invoices").RequireAuthorization(Scopes.Issue);
         issuing.MapIssueIncomeInvoice();
         issuing.MapIssueExpenseInvoice();
+        issuing.MapIssuePaymentComplement();
 
         app.MapGroup("/invoices").RequireAuthorization(Scopes.Read).MapGetInvoiceByUuid();
     }
