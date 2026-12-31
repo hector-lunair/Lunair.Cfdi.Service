@@ -1,0 +1,14 @@
+# Only the source code and the SAT's schemas are needed to build images.
+*
+!src
+!schemas/cfdi40
+
+**/bin
+**/obj
+**/*.user
+**/*.userprefs
+**/.env*
+**/*.pfx
+**/*.key
+# Local development settings.
+**/appsettings.Development.json
